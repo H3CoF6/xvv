@@ -1,14 +1,27 @@
 //! Shared application state.
 //!
 //! The discovery handle is kept behind a mutex so commands can restart it and
-//! the window can query snapshots. The handle owns the shutdown channel, so
-//! dropping it (e.g. on exit) stops the background task.
+//! the window can query snapshots. The vault key exists only while the app is
+//! unlocked; locking drops it so credentials cannot be decrypted.
 
 use std::sync::Mutex;
 
+use crate::auth::KEY_LEN;
 use crate::net::discover_svc::DiscoveryHandle;
 
 #[derive(Default)]
 pub struct AppState {
     pub discovery: Mutex<Option<DiscoveryHandle>>,
+    pub vault_key: Mutex<Option<[u8; KEY_LEN]>>,
+}
+
+impl AppState {
+    /// Current vault key, if the app is unlocked.
+    pub fn key(&self) -> Result<[u8; KEY_LEN], crate::error::XvvError> {
+        self.vault_key
+            .lock()
+            .ok()
+            .and_then(|g| *g)
+            .ok_or_else(|| crate::error::XvvError::Config("app is locked".into()))
+    }
 }

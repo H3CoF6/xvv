@@ -2,8 +2,9 @@
 
 A Tauri 2 toolkit for **Macrovideo / V380** cameras on the local network.
 
-This is the **backend** phase: device discovery and login. The frontend is a
-deliberate placeholder.
+Backend: device discovery and login. Frontend: a Tauri desktop UI in `web/`
+(React + TypeScript + Tailwind) with an application password, an encrypted
+credential vault, discovery, login and a console shell.
 
 ## What works
 
@@ -11,7 +12,8 @@ deliberate placeholder.
 |---|---|
 | LAN discovery (UDP broadcast poll, pushes events) | ✅ verified on real hardware |
 | Login (fetch `sid` / `token` / domain) | ✅ verified on real hardware |
-| Credential persistence (cross-platform JSON store) | ✅ |
+| Credential persistence (AES-256-GCM, key from app password) | ✅ |
+| Desktop UI (setup / lock / discovery / login / console shell) | ✅ |
 | Video stream / PLAY | ⏳ next phase |
 
 ## Protocol (reverse-engineered, verified)
@@ -41,6 +43,16 @@ Discovery only broadcasts on physical interfaces. Clash TUN, Tailscale
 name and address range, so traffic never leaks into fake-ip or container
 networks.
 
+## Security model
+
+- The app password is stored only as an `argon2id` PHC hash in `settings.json`.
+- A 32-byte vault key is derived from that password with PBKDF2-HMAC-SHA256
+  (210k iterations, random salt) and kept **in memory only** while unlocked.
+- Camera usernames/passwords are encrypted with AES-256-GCM before they are
+  written to disk. Locking the app drops the key.
+- Forgot the password? The only option is a full reset; the camera passwords
+  become unrecoverable by design.
+
 ## Build & run
 
 ```bash
@@ -53,6 +65,10 @@ cargo check --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test -p xvv
 
+# frontend (Vite builds into ../dist)
+npm --prefix web install
+npm --prefix web run dev   # browser preview with a mock backend
+
 # GUI (requires `cargo install tauri-cli`)
 cargo tauri dev
 ```
@@ -64,6 +80,11 @@ cargo tauri dev
 | `start_discovery` / `stop_discovery` | control the background poller |
 | `list_devices` | snapshot of the device table |
 | `login` | perform the handshake |
-| `save_credential` / `load_credential` / `list_credentials` / `delete_credential` | store |
+| `app_status` | initialized / unlocked state |
+| `check_password_policy` | validate a candidate app password |
+| `setup_app_password` / `unlock` / `lock_app` | application password and vault |
+| `change_app_password` | re-encrypt credentials with the new key |
+| `reset_app_configuration` | delete every stored setting and credential |
+| `save_credential` / `load_credential` / `list_credentials` / `delete_credential` | encrypted store |
 
-Events: `discovery://changed` (coalesced delta), `discovery://error`.
+Events: `discovery://changed` (coalesced delta).

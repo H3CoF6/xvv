@@ -1,0 +1,268 @@
+import { motion } from "framer-motion";
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Camera,
+  ChevronLeft,
+  Cctv,
+  Clock3,
+  Crosshair,
+  Maximize2,
+  Radio,
+  Square,
+  Video,
+  Volume2,
+  VolumeX,
+  Wifi,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { DeviceInfo, LoginSession } from "../lib/bridge";
+import { useToast } from "../lib/toast";
+import { IconButton } from "../components/ui";
+
+function DPad({ onMove }: { onMove: (dir: string) => void }) {
+  const button = (dir: string, Icon: typeof ArrowUp, position: string, label: string) => (
+    <button
+      key={dir}
+      onClick={() => onMove(dir)}
+      aria-label={label}
+      title={label}
+      className={`${position} grid size-9 place-items-center rounded-lg border border-line bg-panel/70 text-muted transition-all duration-150 hover:border-brand/50 hover:bg-brand-soft hover:text-brand active:scale-90`}
+    >
+      <Icon className="size-4" />
+    </button>
+  );
+  return (
+    <div className="relative size-[7.25rem]">
+      {button("up", ArrowUp, "absolute left-1/2 top-0 -translate-x-1/2", "上移")}
+      {button("down", ArrowDown, "absolute bottom-0 left-1/2 -translate-x-1/2", "下移")}
+      {button("left", ArrowLeft, "absolute left-0 top-1/2 -translate-y-1/2", "左移")}
+      {button("right", ArrowRight, "absolute right-0 top-1/2 -translate-y-1/2", "右移")}
+      <div className="absolute left-1/2 top-1/2 grid size-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-line bg-bg-soft text-muted/70">
+        <Crosshair className="size-3.5" />
+      </div>
+    </div>
+  );
+}
+
+export function ConsoleScreen({
+  device,
+  name,
+  session,
+  onBack,
+}: {
+  device: DeviceInfo;
+  name: string;
+  session: LoginSession | null;
+  onBack: () => void;
+}) {
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [muted, setMuted] = useState(true);
+  const [recording, setRecording] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [now, setNow] = useState(() => new Date());
+  const toast = useToast();
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (!recording) {
+      setElapsed(0);
+      return;
+    }
+    const id = window.setInterval(() => setElapsed((e) => e + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [recording]);
+
+  const time = now.toLocaleTimeString("zh-CN", { hour12: false });
+
+  const notReady = (what: string) => toast.push(`${what}功能待接入`, { description: "后端视频流与控制通道完成后启用。" });
+
+  function snapshot() {
+    toast.push("已请求截图", { description: "后端接入后会把截图保存到图片目录。", tone: "info" });
+  }
+
+  async function toggleFullscreen() {
+    if (!stageRef.current) return;
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await stageRef.current.requestFullscreen();
+    } catch {
+      toast.push("无法进入全屏", { tone: "error" });
+    }
+  }
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden">
+      <header className="flex items-center justify-between gap-4 px-7 pb-4 pt-7">
+        <div className="flex min-w-0 items-center gap-3">
+          <button
+            onClick={onBack}
+            aria-label="返回设备列表"
+            title="返回设备列表"
+            className="grid size-9 shrink-0 place-items-center rounded-xl border border-line bg-panel/60 text-muted transition-colors hover:border-brand/40 hover:text-fg"
+          >
+            <ChevronLeft className="size-4" />
+          </button>
+          <div className="grid size-10 shrink-0 place-items-center rounded-xl border border-line bg-bg-soft text-brand">
+            <Cctv className="size-5" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="truncate text-[16px] font-semibold tracking-tight">{name}</h1>
+            <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted">
+              <Wifi className="size-3" />
+              {device.ip}:{device.mainPort}
+              <span className="text-muted/40">·</span>
+              ID {device.devId}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[10.5px] font-medium text-emerald-400">
+            <span className="size-1.5 rounded-full bg-emerald-400" />
+            已登录
+          </span>
+          <IconButton label="全屏" onClick={toggleFullscreen}>
+            <Maximize2 className="size-4" />
+          </IconButton>
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1 flex-col gap-4 px-7 pb-7">
+        <div
+          ref={stageRef}
+          className="relative min-h-0 flex-1 overflow-hidden rounded-2xl border border-line bg-[#05080a]"
+        >
+          <div className="absolute inset-0 opacity-[0.35]">
+            <div
+              className="absolute inset-0"
+              style={{
+                backgroundImage:
+                  "linear-gradient(rgba(45,212,191,0.07) 1px, transparent 1px), linear-gradient(90deg, rgba(45,212,191,0.07) 1px, transparent 1px)",
+                backgroundSize: "48px 48px",
+              }}
+            />
+            <div className="drift absolute -left-24 top-1/4 size-80 rounded-full bg-brand/10 blur-3xl" />
+            <div className="drift absolute -right-20 bottom-0 size-96 rounded-full bg-cyan-500/10 blur-3xl" />
+          </div>
+          <div className="grain absolute inset-0 opacity-[0.15]" />
+
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-4">
+            <motion.div
+              animate={{ scale: [1, 1.04, 1], opacity: [0.85, 1, 0.85] }}
+              transition={{ duration: 4.5, repeat: Infinity, ease: "easeInOut" }}
+              className="relative grid size-20 place-items-center rounded-3xl border border-brand/25 bg-brand/5 text-brand"
+            >
+              <Cctv className="size-9" strokeWidth={1.4} />
+              <span className="absolute inset-0 rounded-3xl border border-brand/10" />
+            </motion.div>
+            <div className="text-center">
+              <p className="text-[13px] font-medium text-white/85">等待视频流</p>
+              <p className="mt-1 text-[11px] text-white/40">视频通道后端接入后，实时画面会显示在这里</p>
+            </div>
+          </div>
+
+          <div className="pointer-events-none absolute inset-x-4 top-4 flex items-start justify-between">
+            <div className="flex items-center gap-2">
+              <span className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-[10px] font-medium text-white/70 backdrop-blur">
+                <span className="size-1.5 rounded-full bg-white/30" />
+                LIVE
+              </span>
+              <span className="rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-[10px] text-white/50 backdrop-blur">
+                待接入
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-[10px] tabular-nums text-white/60 backdrop-blur">
+              <Clock3 className="size-3" />
+              {time}
+            </div>
+          </div>
+
+          {recording && (
+            <motion.div
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="pointer-events-none absolute bottom-4 left-4 flex items-center gap-2 rounded-lg border border-red-500/30 bg-black/50 px-2.5 py-1.5 text-[11px] font-medium text-red-300 backdrop-blur"
+            >
+              <span className="pulse-dot size-2 rounded-full bg-red-500" />
+              REC {String(Math.floor(elapsed / 60)).padStart(2, "0")}:{String(elapsed % 60).padStart(2, "0")}
+            </motion.div>
+          )}
+        </div>
+
+        <div className="flex items-stretch gap-4">
+          <div className="flex items-center gap-4 rounded-2xl border border-line bg-panel/70 px-4 py-3 backdrop-blur-sm">
+            <DPad onMove={(dir) => notReady(`云台${dir === "up" ? "上移" : dir === "down" ? "下移" : dir === "left" ? "左移" : "右移"}`)} />
+            <div className="flex flex-col gap-1.5">
+              <button
+                onClick={() => notReady("变焦")}
+                title="放大"
+                aria-label="放大"
+                className="grid size-8 place-items-center rounded-lg border border-line bg-bg-soft/60 text-muted transition-colors hover:border-brand/40 hover:text-brand"
+              >
+                <ZoomIn className="size-4" />
+              </button>
+              <button
+                onClick={() => notReady("变焦")}
+                title="缩小"
+                aria-label="缩小"
+                className="grid size-8 place-items-center rounded-lg border border-line bg-bg-soft/60 text-muted transition-colors hover:border-brand/40 hover:text-brand"
+              >
+                <ZoomOut className="size-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-1 items-center justify-between gap-4 rounded-2xl border border-line bg-panel/70 px-4 py-3 backdrop-blur-sm">
+            <div className="flex items-center gap-2 text-[11px] text-muted">
+              <Radio className="size-3.5 text-brand/70" />
+              控制通道未连接
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={snapshot}
+                aria-label="截图"
+                title="截图"
+                className="flex h-9 items-center gap-1.5 rounded-lg border border-line bg-bg-soft/60 px-3 text-[11.5px] text-fg transition-all hover:border-brand/40 hover:text-brand active:scale-95"
+              >
+                <Camera className="size-3.5" />
+                截图
+              </button>
+              <button
+                onClick={() => setRecording((r) => !r)}
+                aria-label={recording ? "停止录制" : "录制"}
+                title={recording ? "停止录制" : "录制"}
+                className={`flex h-9 items-center gap-1.5 rounded-lg border px-3 text-[11.5px] transition-all active:scale-95 ${
+                  recording
+                    ? "border-red-500/40 bg-red-500/10 text-red-300"
+                    : "border-line bg-bg-soft/60 text-fg hover:border-red-400/40 hover:text-red-300"
+                }`}
+              >
+                {recording ? <Square className="size-3.5 fill-current" /> : <Video className="size-3.5" />}
+                {recording ? "停止" : "录制"}
+              </button>
+              <IconButton label={muted ? "取消静音" : "静音"} onClick={() => setMuted((m) => !m)} className="size-9 rounded-lg border border-line bg-bg-soft/60">
+                {muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
+              </IconButton>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between px-1 text-[10.5px] text-muted/70">
+          <span className="flex items-center gap-1.5">
+            <Cctv className="size-3" />
+            {session ? `会话 ${session.domain || "本地"} · sid ${session.sid}` : "会话未建立"}
+          </span>
+          <span>xvv desktop 0.1.0</span>
+        </div>
+      </div>
+    </div>
+  );
+}

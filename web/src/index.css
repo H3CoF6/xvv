@@ -1,0 +1,168 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-bg-soft: var(--bg-soft);
+  --color-panel: var(--panel);
+  --color-panel-strong: var(--panel-strong);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-brand: var(--brand);
+  --color-brand-soft: var(--brand-soft);
+  --color-danger: var(--danger);
+  --font-sans: "Inter Variable", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+  --radius-xl2: 1.25rem;
+}
+
+:root {
+  --bg: #eef1f5;
+  --bg-soft: #f7f9fb;
+  --panel: #ffffff;
+  --panel-strong: #ffffff;
+  --line: rgba(15, 23, 32, 0.09);
+  --fg: #0e1620;
+  --muted: #5d6b7a;
+  --brand: #0f9c8a;
+  --brand-soft: rgba(15, 156, 138, 0.12);
+  --danger: #dc4b4b;
+  --glow-1: rgba(15, 156, 138, 0.18);
+  --glow-2: rgba(56, 132, 255, 0.12);
+  --glow-3: rgba(255, 149, 84, 0.08);
+  --shadow-panel: 0 18px 50px -20px rgba(15, 23, 32, 0.35);
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #06090b;
+  --bg-soft: #0a1014;
+  --panel: #0d1418;
+  --panel-strong: #111a1f;
+  --line: rgba(255, 255, 255, 0.08);
+  --fg: #e8f0f4;
+  --muted: #8c9baa;
+  --brand: #2dd4bf;
+  --brand-soft: rgba(45, 212, 191, 0.14);
+  --danger: #f87171;
+  --glow-1: rgba(45, 212, 191, 0.16);
+  --glow-2: rgba(56, 132, 255, 0.14);
+  --glow-3: rgba(162, 89, 255, 0.1);
+  --shadow-panel: 0 24px 60px -24px rgba(0, 0, 0, 0.85);
+  color-scheme: dark;
+}
+
+* {
+  border-color: var(--line);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+  transition: background-color 420ms ease, color 420ms ease;
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(60rem 42rem at 12% -12%, var(--glow-1), transparent 62%),
+    radial-gradient(48rem 36rem at 92% 4%, var(--glow-2), transparent 60%),
+    radial-gradient(40rem 34rem at 70% 110%, var(--glow-3), transparent 62%);
+  opacity: 0.95;
+  transition: opacity 420ms ease;
+}
+
+input {
+  user-select: text;
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in oklab, var(--muted) 30%, transparent);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklab, var(--muted) 50%, transparent);
+  background-clip: content-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@utility no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Radar sweep used on the discovery screen */
+@keyframes radar-sweep {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+.radar-sweep {
+  animation: radar-sweep 4.2s linear infinite;
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+.pulse-dot {
+  animation: pulse-dot 1.8s ease-in-out infinite;
+}
+
+@keyframes drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(2%, -3%, 0) scale(1.06);
+  }
+}
+.drift {
+  animation: drift 16s ease-in-out infinite;
+}
+
+.grain {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.14) 0.5px, transparent 0.5px);
+  background-size: 5px 5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .radar-sweep,
+  .pulse-dot,
+  .drift {
+    animation: none;
+  }
+}

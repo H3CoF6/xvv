@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "identifier": "com.xvv.desktop",
   "build": {
+    "beforeDevCommand": "npm --prefix ../web run dev",
+    "beforeBuildCommand": "npm --prefix ../web run build",
+    "devUrl": "http://localhost:1420",
     "frontendDist": "../dist"
   },
   "app": {
@@ -11,9 +14,12 @@
     "windows": [
       {
         "label": "main",
-        "title": "xvv",
-        "width": 1000,
-        "height": 700
+        "title": "xvv desktop",
+        "width": 1120,
+        "height": 760,
+        "minWidth": 900,
+        "minHeight": 640,
+        "center": true
       }
     ]
   },

@@ -1,5 +1,6 @@
 //! xvv — V380 / Macrovideo LAN toolkit (Tauri backend).
 
+pub mod auth;
 pub mod commands;
 pub mod credentials;
 pub mod error;
@@ -21,20 +22,20 @@ pub fn run() {
             commands::stop_discovery,
             commands::list_devices,
             commands::login,
+            commands::app_status,
+            commands::check_password_policy,
+            commands::setup_app_password,
+            commands::unlock,
+            commands::lock_app,
+            commands::change_app_password,
+            commands::reset_app_configuration,
             commands::save_credential,
             commands::load_credential,
             commands::list_credentials,
             commands::delete_credential,
         ])
-        .setup(|app| {
-            // Auto-start discovery so the device list populates without user input.
-            let handle = app.handle().clone();
-            if let Err(e) = commands::start_discovery(
-                handle,
-                app.state::<AppState>(),
-            ) {
-                eprintln!("failed to start discovery: {e}");
-            }
+        .setup(|_app| {
+            // Discovery starts from the UI once the app is unlocked.
             Ok(())
         })
         .build(tauri::generate_context!("tauri.conf.json"))
