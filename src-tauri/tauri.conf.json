@@ -4,8 +4,14 @@
   "version": "0.1.0",
   "identifier": "com.xvv.desktop",
   "build": {
-    "beforeDevCommand": "npm --prefix web run dev",
-    "beforeBuildCommand": "npm --prefix web run build",
+    "beforeDevCommand": {
+      "script": "npm run dev",
+      "cwd": "../web"
+    },
+    "beforeBuildCommand": {
+      "script": "npm run build",
+      "cwd": "../web"
+    },
     "devUrl": "http://localhost:1420",
     "frontendDist": "../dist"
   },
