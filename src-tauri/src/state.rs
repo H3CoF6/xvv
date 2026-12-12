@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use crate::auth::KEY_LEN;
 use crate::net::discover_svc::DiscoveryHandle;
 use crate::net::stream_svc::StreamHandle;
+use crate::net::talk_svc::TalkHandle;
 
 /// The currently running stream and the UI session that owns it.
 ///
@@ -20,10 +21,20 @@ pub struct ActiveStream {
     pub handle: StreamHandle,
 }
 
+/// The running talk (speaker) session and the microphone feeding it.
+///
+/// Talk has its own connection to the camera, independent of the media stream,
+/// but it still needs the login handle, so the UI can only start it after a
+/// successful login.
+pub struct ActiveTalk {
+    pub handle: TalkHandle,
+}
+
 #[derive(Default)]
 pub struct AppState {
     pub discovery: Mutex<Option<DiscoveryHandle>>,
     pub stream: Mutex<Option<ActiveStream>>,
+    pub talk: Mutex<Option<ActiveTalk>>,
     pub vault_key: Mutex<Option<[u8; KEY_LEN]>>,
 }
 

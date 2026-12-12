@@ -3,7 +3,7 @@
 //! The camera sends one continuous TCP byte stream made of fragments:
 //! ```text
 //! [0]      u8     = 0x7f         magic
-//! [1]      u8     = marker       0x28 keyframe / 0x29 P-frame / 0x18 audio
+//! [1]      u8     = marker       0x28 keyframe / 0x29 P-frame / 0x15..0x1a audio
 //! [2]      u8     = flags        ignored
 //! [3:5]    u16 LE = total        fragments in this frame
 //! [5:7]    u16 LE = seq          fragment index, 0-based
@@ -40,11 +40,31 @@ pub const MAX_FRAGMENTS: usize = 1000;
 
 pub const MARKER_KEYFRAME: u8 = 0x28;
 pub const MARKER_PFRAME: u8 = 0x29;
-pub const MARKER_AUDIO: u8 = 0x18;
+
+/// Audio fragment markers, one per audio frame type. The marker and the frame
+/// type at `[4:6]` always agree (`marker + 2 == type`), and which one a camera
+/// uses depends on its firmware: the 62017641 unit sends 0x16 (type 22), while
+/// other builds use 0x18 (type 24). Accept the whole range.
+pub const MARKER_AUDIO_21: u8 = 0x15;
+pub const MARKER_AUDIO_22: u8 = 0x16;
+pub const MARKER_AUDIO_24: u8 = 0x18;
+pub const MARKER_AUDIO_25: u8 = 0x19;
+pub const MARKER_AUDIO_26: u8 = 0x1A;
+
+/// The type-24 marker, kept for readability where a single value is meant.
+pub const MARKER_AUDIO: u8 = MARKER_AUDIO_24;
 
 pub const TYPE_AUDIO: u16 = 24;
 pub const TYPE_VIDEO_KEYFRAME: u16 = 40;
 pub const TYPE_VIDEO_PFRAME: u16 = 41;
+
+/// True for every fragment marker that carries an audio frame.
+pub const fn is_audio_marker(marker: u8) -> bool {
+    matches!(
+        marker,
+        MARKER_AUDIO_21 | MARKER_AUDIO_22 | MARKER_AUDIO_24 | MARKER_AUDIO_25 | MARKER_AUDIO_26
+    )
+}
 
 /// Frame types that are decrypted in full rather than selectively.
 /// The camera reports 21/22/24/25/26 for audio; 24 is the common one.
@@ -201,10 +221,10 @@ fn parse_fragment_header(buf: &[u8]) -> Option<(u8, u16, u16, usize)> {
     if buf.len() < FRAGMENT_HEADER_LEN || buf[0] != MAGIC {
         return None;
     }
-    // Only the three documented markers are accepted; anything else is a
-    // false sync inside ciphertext and must be skipped, not parsed as a frame.
+    // Only the documented markers are accepted; anything else is a false sync
+    // inside ciphertext and must be skipped, not parsed as a frame.
     let marker = buf[1];
-    if !matches!(marker, MARKER_KEYFRAME | MARKER_PFRAME | MARKER_AUDIO) {
+    if !matches!(marker, MARKER_KEYFRAME | MARKER_PFRAME) && !is_audio_marker(marker) {
         return None;
     }
     let total = u16::from_le_bytes([buf[3], buf[4]]);
@@ -240,11 +260,7 @@ fn parse_frame(buf: &[u8], marker: u8) -> Option<Frame> {
     }
     let fps = u16::from_le_bytes([buf[6], buf[7]]);
     let pts_ms = u64::from_le_bytes(buf[8..16].try_into().ok()?);
-    let kind = if marker == MARKER_AUDIO {
-        FrameKind::Audio
-    } else if matches!(marker, MARKER_KEYFRAME | MARKER_PFRAME) {
-        FrameKind::Video
-    } else if is_full_decrypt_type(frame_type) {
+    let kind = if is_audio_marker(marker) || is_full_decrypt_type(frame_type) {
         FrameKind::Audio
     } else {
         FrameKind::Video
@@ -514,6 +530,37 @@ mod tests {
         stream = fragment_with_marker(MARKER_AUDIO, 1, 0, &frame);
         let mut demux = StreamDemuxer::new();
         assert_eq!(demux.push(&stream)[0].kind, FrameKind::Audio);
+    }
+
+    #[test]
+    fn every_audio_marker_carries_audio() {
+        // Firmware differs on which marker it uses; all of them must be
+        // accepted and classified as audio. 0x16 is what the 62017641 unit
+        // actually sends.
+        for marker in [
+            MARKER_AUDIO_21,
+            MARKER_AUDIO_22,
+            MARKER_AUDIO_24,
+            MARKER_AUDIO_25,
+            MARKER_AUDIO_26,
+        ] {
+            let frame = frame_bytes(u16::from(marker) + 2, 0, 5, &[3u8; 64]);
+            let stream = fragment_with_marker(marker, 1, 0, &frame);
+            let mut demux = StreamDemuxer::new();
+            let frames = demux.push(&stream);
+            assert_eq!(frames.len(), 1, "marker {marker:#04x} was dropped");
+            assert_eq!(frames[0].kind, FrameKind::Audio, "marker {marker:#04x}");
+            assert!(!frames[0].keyframe);
+        }
+    }
+
+    #[test]
+    fn unknown_markers_are_still_rejected() {
+        // 0x1B is one past the audio range and must not sync.
+        let frame = frame_bytes(0x001B, 0, 5, &[3u8; 32]);
+        let stream = fragment_with_marker(0x1B, 1, 0, &frame);
+        let mut demux = StreamDemuxer::new();
+        assert!(demux.push(&stream).is_empty());
     }
 
     #[test]

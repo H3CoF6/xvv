@@ -4,6 +4,7 @@ pub mod auth;
 pub mod commands;
 pub mod credentials;
 pub mod error;
+pub mod mic;
 pub mod net;
 pub mod protocol;
 pub mod state;
@@ -39,6 +40,9 @@ pub fn run() {
             commands::ptz_move,
             commands::set_light,
             commands::set_night_vision,
+            commands::start_talk,
+            commands::talk_status,
+            commands::stop_talk,
         ])
         .setup(|_app| {
             // Discovery starts from the UI once the app is unlocked.
@@ -55,6 +59,11 @@ pub fn run() {
                     handle.stop();
                 }
                 if let Ok(mut guard) = state.stream.lock()
+                    && let Some(active) = guard.take()
+                {
+                    active.handle.stop();
+                }
+                if let Ok(mut guard) = state.talk.lock()
                     && let Some(active) = guard.take()
                 {
                     active.handle.stop();

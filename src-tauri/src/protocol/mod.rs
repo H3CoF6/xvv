@@ -1,3 +1,4 @@
+pub mod adpcm;
 pub mod control;
 pub mod crypto;
 pub mod discovery;

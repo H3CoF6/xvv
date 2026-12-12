@@ -12,7 +12,9 @@ import {
   Lightbulb,
   LightbulbOff,
   Maximize2,
+  Mic,
   MoonStar,
+  MicOff,
   Radio,
   Square,
   Video,
@@ -154,6 +156,12 @@ export function ConsoleScreen({
   // current one. `null` means the user has not touched it this session.
   const [light, setLight] = useState<LightMode | null>(null);
   const [night, setNight] = useState<LightMode | null>(null);
+  // Talk runs on its own connection, independent of the video stream, so its
+  // state is tracked separately. `talking` means the button is held and audio
+  // is flowing; `talkReady` means the handshake succeeded and the mic opened.
+  const [talking, setTalking] = useState(false);
+  const [talkReady, setTalkReady] = useState(false);
+  const talkingRef = useRef(false);
   const videoFrames = useRef(0);
   const audioFrames = useRef(0);
   // Set by the subscribe effect so the UI can report what the decoder drew.
@@ -297,6 +305,52 @@ export function ConsoleScreen({
       api.stopStream(id).catch(() => {});
     };
   }, [device.ip, device.devId, sid, toast]);
+
+  // Talk uses its own connection to the camera, opened on first press and
+  // closed when the button is released: leaving it open would keep the
+  // microphone live, which nobody expects from a push-to-talk button.
+  async function startTalking() {
+    if (!sid || talkingRef.current) return;
+    talkingRef.current = true;
+    setTalking(true);
+    try {
+      const info = await api.startTalk(device.ip, device.devId, sid);
+      if (!talkingRef.current) {
+        // Released while the handshake was in flight.
+        api.stopTalk().catch(() => {});
+        return;
+      }
+      setTalkReady(info.running && info.linked);
+      if (!info.linked) {
+        toast.push("喊话通道未建立", { description: "摄像头没有确认喊话握手", tone: "error" });
+      }
+      // Audio is captured and sent entirely inside the backend, so nothing
+      // else needs to run here while the button is held.
+    } catch (e) {
+      talkingRef.current = false;
+      setTalking(false);
+      toast.push("无法开始喊话", {
+        description: e instanceof Error ? e.message : String(e),
+        tone: "error",
+      });
+    }
+  }
+
+  function stopTalking() {
+    if (!talkingRef.current) return;
+    talkingRef.current = false;
+    setTalking(false);
+    setTalkReady(false);
+    api.stopTalk().catch(() => {});
+  }
+
+  // Release the microphone and connection if the screen goes away mid-sentence.
+  useEffect(() => {
+    return () => {
+      talkingRef.current = false;
+      api.stopTalk().catch(() => {});
+    };
+  }, []);
 
   // Flip to "live" the moment the decoder draws its first frame. Keyed off
   // `stats.frames` (updated once a second) so this runs rarely.
@@ -601,6 +655,31 @@ export function ConsoleScreen({
               >
                 {recording ? <Square className="size-3.5 fill-current" /> : <Video className="size-3.5" />}
                 {recording ? "停止" : "录制"}
+              </button>
+              <button
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  void startTalking();
+                }}
+                onPointerUp={stopTalking}
+                onPointerCancel={stopTalking}
+                onPointerLeave={stopTalking}
+                onContextMenu={(e) => e.preventDefault()}
+                disabled={!session}
+                aria-label="按住说话"
+                title={session ? "按住说话" : "登录后才能喊话"}
+                className={`flex h-9 touch-none select-none items-center gap-1.5 rounded-lg border px-3 text-[11.5px] transition-all disabled:cursor-not-allowed disabled:opacity-40 ${
+                  talking
+                    ? "border-brand/60 bg-brand/15 text-brand"
+                    : "border-line bg-bg-soft/60 text-fg hover:border-brand/40 hover:text-brand"
+                }`}
+              >
+                {talking && talkReady ? (
+                  <Mic className="size-3.5 animate-pulse" />
+                ) : (
+                  <MicOff className="size-3.5" />
+                )}
+                {talking ? (talkReady ? "正在喊话" : "连接中") : "按住说话"}
               </button>
               <IconButton label={muted ? "取消静音" : "静音"} onClick={() => setMuted((m) => !m)} className="size-9 rounded-lg border border-line bg-bg-soft/60">
                 {muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}

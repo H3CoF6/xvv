@@ -54,6 +54,7 @@ export type StreamInfo = {
 };
 export type VideoFrame = { ptsMs: number; fps: number; keyframe: boolean; session: number; data: Uint8Array };
 export type AudioChunk = { ptsMs: number; session: number; data: Uint8Array };
+export type TalkInfo = { running: boolean; linked: boolean; blocksSent: number };
 export type StreamStatus = {
   state: "started" | "stopped" | "error";
   session: number;
@@ -93,6 +94,7 @@ type MockState = {
   listeners: Set<(d: DiscoveryDelta) => void>;
   discoveryTimer: number | null;
   stream: StreamInfo | null;
+  talk: TalkInfo | null;
 };
 
 const mock: MockState = {
@@ -104,6 +106,7 @@ const mock: MockState = {
   listeners: new Set(),
   discoveryTimer: null,
   stream: null,
+  talk: null,
 };
 
 const MOCK_DEVICES: DeviceInfo[] = [
@@ -221,6 +224,7 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
       if (mock.discoveryTimer !== null) window.clearInterval(mock.discoveryTimer);
       mock.discoveryTimer = null;
       mock.stream = null;
+      mock.talk = null;
       return undefined as T;
     case "start_stream": {
       mock.stream = {
@@ -235,6 +239,14 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
     }
     case "stop_stream":
       if (mock.stream) mock.stream = { ...mock.stream, running: false };
+      return undefined as T;
+    case "start_talk":
+      mock.talk = { running: true, linked: true, blocksSent: 0 };
+      return mock.talk as T;
+    case "talk_status":
+      return mock.talk as T;
+    case "stop_talk":
+      if (mock.talk) mock.talk = { ...mock.talk, running: false, linked: false };
       return undefined as T;
     case "stream_status":
       return mock.stream as T;
@@ -367,6 +379,17 @@ export const api = {
       intensity: intensity ?? null,
       save: true,
     }),
+
+  /**
+   * Start talking to the camera. Talk has its own connection and handshake, so
+   * it is independent of the video stream but still needs the login `handle`.
+   * The backend opens the microphone and streams it itself; the UI only has to
+   * call `stopTalk` when the button is released.
+   */
+  startTalk: (ip: string, devId: number, handle: number) =>
+    call<TalkInfo>("start_talk", { ip, devId, handle }),
+  talkStatus: () => call<TalkInfo | null>("talk_status"),
+  stopTalk: () => call<void>("stop_talk"),
 
   /**
    * Switch night vision. `star` sets the star-light mode in the same frame;

@@ -15,9 +15,10 @@ use crate::net::discover_svc::{self, DeviceSnapshot, DiscoveryConfig};
 use crate::net::stream_svc::{
     self, ControlCommand, FrameSink, StreamConfig, StreamEvent, StreamInfo as StreamInfoCore,
 };
+use crate::net::talk_svc::{self, TalkConfig, TalkInfo as TalkInfoCore};
 use crate::protocol::control::{self, PtzDir};
 use crate::protocol::login::{self, LoginSession};
-use crate::state::{ActiveStream, AppState};
+use crate::state::{ActiveStream, ActiveTalk, AppState};
 
 /// Start (or restart) the background discovery service.
 #[tauri::command]
@@ -537,6 +538,91 @@ pub fn set_night_vision(
 ) -> Result<bool, XvvError> {
     let frame = control::build_night_vision(action, star.unwrap_or(0), save.unwrap_or(true));
     send_control(&state, frame)
+}
+
+
+/// Snapshot of the talk session, if one was started.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TalkInfoWire {
+    pub running: bool,
+    pub linked: bool,
+    pub blocks_sent: u64,
+}
+
+impl From<TalkInfoCore> for TalkInfoWire {
+    fn from(info: TalkInfoCore) -> Self {
+        TalkInfoWire {
+            running: info.running,
+            linked: info.linked,
+            blocks_sent: info.blocks_sent,
+        }
+    }
+}
+
+/// Start a talk (speaker) session and begin capturing the microphone.
+///
+/// Talk uses its own connection to the camera and its own handshake, so it is
+/// independent of [`start_stream`]: the picture can keep running, and talk can
+/// run without one. It still needs the login `handle`.
+#[tauri::command]
+pub fn start_talk(
+    state: State<'_, AppState>,
+    ip: String,
+    dev_id: u32,
+    handle: u32,
+) -> Result<TalkInfoWire, XvvError> {
+    stop_talk_session(&state)?;
+
+    let address = ip
+        .parse()
+        .map_err(|_| XvvError::Config(format!("invalid camera address: {ip}")))?;
+    // Open the microphone first: if it cannot be opened there is no point
+    // holding a camera connection open.
+    let mic = crate::mic::start()?;
+    let talk = talk_svc::spawn(
+        TalkConfig {
+            ip: address,
+            dev_id,
+            handle,
+        },
+        mic,
+    )?;
+
+    let info = talk.info().into();
+    *state
+        .talk
+        .lock()
+        .map_err(|_| XvvError::Config("state poisoned".into()))? = Some(ActiveTalk { handle: talk });
+    Ok(info)
+}
+
+/// Snapshot of the talk session.
+#[tauri::command]
+pub fn talk_status(state: State<'_, AppState>) -> Result<Option<TalkInfoWire>, XvvError> {
+    let guard = state
+        .talk
+        .lock()
+        .map_err(|_| XvvError::Config("state poisoned".into()))?;
+    Ok(guard.as_ref().map(|active| active.handle.info().into()))
+}
+
+/// Stop talking: flush the last block, release the microphone, close the
+/// connection. Safe to call when nothing is running.
+#[tauri::command]
+pub fn stop_talk(state: State<'_, AppState>) -> Result<(), XvvError> {
+    stop_talk_session(&state)
+}
+
+fn stop_talk_session(state: &State<'_, AppState>) -> Result<(), XvvError> {
+    let mut guard = state
+        .talk
+        .lock()
+        .map_err(|_| XvvError::Config("state poisoned".into()))?;
+    if let Some(active) = guard.take() {
+        active.handle.stop();
+    }
+    Ok(())
 }
 
 fn send_control(state: &State<'_, AppState>, frame: [u8; control::CONTROL_LEN]) -> Result<bool, XvvError> {
