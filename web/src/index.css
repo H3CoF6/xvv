@@ -70,7 +70,26 @@ body {
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
   user-select: none;
-  transition: background-color 420ms ease, color 420ms ease;
+}
+
+/*
+ * Theme cross-fade. Only added to <html> for the duration of a light/dark
+ * switch, so normal hover and panel animations keep their own timing.
+ * Any colour the transition does not cover would snap, which is why the whole
+ * element tree is included and no overlay is drawn on top of the page.
+ */
+.theme-fade,
+.theme-fade *,
+.theme-fade *::before,
+.theme-fade *::after {
+  transition:
+    background-color 260ms ease,
+    color 260ms ease,
+    border-color 260ms ease,
+    outline-color 260ms ease,
+    fill 260ms ease,
+    stroke 260ms ease,
+    box-shadow 260ms ease !important;
 }
 
 body::before {

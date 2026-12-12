@@ -2,6 +2,8 @@
 name = "xvv"
 version = "0.1.0"
 edition = "2024"
+# Two binaries live here; the desktop app is the one `tauri build` bundles.
+default-run = "xvv"
 description = "V380 / Macrovideo LAN discovery and control toolkit"
 authors = []
 

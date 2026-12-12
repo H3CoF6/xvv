@@ -48,7 +48,7 @@ async fn live_stream_decrypts() {
     let sink: stream_svc::FrameSink = Arc::new(move |event| match event {
         StreamEvent::Started(info) => *sink_started.lock().unwrap() = Some(info),
         StreamEvent::Video(chunk) => sink_video.lock().unwrap().extend_from_slice(&chunk.data),
-        StreamEvent::Audio(chunk) => *sink_audio.lock().unwrap() += chunk.data.len(),
+        StreamEvent::Audio(chunk) => *sink_audio.lock().unwrap() += chunk.pcm.len(),
         StreamEvent::Stopped | StreamEvent::Error(_) => {}
     });
 

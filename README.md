@@ -10,7 +10,7 @@
 
 - **摄像头登录获取凭据**（仅支持内网，可以自行完成WebRtc等等P2P打洞）
 - **摄像头画面查看**，暂不支持清晰度调整
-- **打开音频流，接受和解码**
+- **打开音频流，接受、解码并播放**（摄像头麦克风声音，界面上点喇叭取消静音）
 - **上下左右移动摄像头**，协议已实现，但是作者的摄像头不支持上下喵，未实测
 - **画面放缩**，tauri自行实现
 - **开关灯光**，作者摄像头同样不支持，未实测喵
@@ -27,7 +27,8 @@
 
 #### 快速开始
 
-> 支持平台： windows macos linux  （可能需要自行编译）
+> 支持平台：windows / macOS / Linux，x64 与 arm64 都有安装包
 
-- 下载release
-- 或者运行`cargo tauri dev -- --bin xvv`
+- 下载 release 里的安装包（`.msi` / `.exe`、`.dmg`、`.deb` / `.rpm` / `.AppImage`）
+- 或者本地编译：`cd src-tauri && npx @tauri-apps/cli@2 build`（安装包在 `target/release/bundle`）
+- 开发模式：`cd src-tauri && npx @tauri-apps/cli@2 dev`

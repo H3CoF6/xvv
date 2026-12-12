@@ -97,6 +97,7 @@ export function LockScreen({
             placeholder="应用密码"
             autoFocus
             invalid={!!error}
+            onEnter={submit}
           />
           <div className="h-5 pt-1.5">
             {error && <p className="text-[11px] text-danger">{error}</p>}

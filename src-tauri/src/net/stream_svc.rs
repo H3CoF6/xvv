@@ -24,6 +24,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
 
 use crate::error::XvvError;
+use crate::protocol::adpcm;
 use crate::protocol::login::{MAIN_PORT, derive_stream_key};
 use crate::protocol::play::{build_play_request, build_start_stream, parse_play_response};
 use crate::protocol::stream::{FrameKind, StreamDemuxer, decrypt_audio, decrypt_video};
@@ -70,10 +71,15 @@ pub struct VideoChunk {
     pub data: Vec<u8>,
 }
 
+/// One decoded audio block: 16-bit little-endian mono PCM.
+///
+/// The camera sends IMA ADPCM blocks (see [`crate::protocol::adpcm`]); they are
+/// decoded here so the UI only has to hand raw samples to Web Audio.
 #[derive(Debug, Clone)]
 pub struct AudioChunk {
     pub pts_ms: u64,
-    pub data: Vec<u8>,
+    pub sample_rate: u32,
+    pub pcm: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
@@ -203,6 +209,8 @@ async fn run_session(
         .map_err(|_| XvvError::Network("play response timed out".to_string()))??;
 
     let response = parse_play_response(&header)?;
+    // 8 kHz unless the camera announces 16 kHz in its PLAY reply.
+    let audio_rate = response.audio_freq;
 
     let started = StreamInfo {
         width: response.width,
@@ -263,10 +271,22 @@ async fn run_session(
                                         data: decrypt_video(&frame.data, &key),
                                     }));
                                 }
-                                FrameKind::Audio => sink(StreamEvent::Audio(AudioChunk {
-                                    pts_ms: frame.pts_ms,
-                                    data: decrypt_audio(&frame.data, &key),
-                                })),
+                                FrameKind::Audio => {
+                                    let block = decrypt_audio(&frame.data, &key);
+                                    // A corrupt block carries an impossible step
+                                    // index; skip it instead of playing noise.
+                                    if let Some(decoded) = adpcm::decode_block(&block) {
+                                        let mut pcm = Vec::with_capacity(decoded.samples.len() * 2);
+                                        for sample in decoded.samples {
+                                            pcm.extend_from_slice(&sample.to_le_bytes());
+                                        }
+                                        sink(StreamEvent::Audio(AudioChunk {
+                                            pts_ms: frame.pts_ms,
+                                            sample_rate: audio_rate,
+                                            pcm,
+                                        }));
+                                    }
+                                }
                             }
                         }
                     }

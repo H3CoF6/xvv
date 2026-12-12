@@ -53,7 +53,8 @@ export type StreamInfo = {
   receiving: boolean;
 };
 export type VideoFrame = { ptsMs: number; fps: number; keyframe: boolean; session: number; data: Uint8Array };
-export type AudioChunk = { ptsMs: number; session: number; data: Uint8Array };
+/** Decoded camera audio: 16-bit little-endian mono PCM at `sampleRate`. */
+export type AudioChunk = { ptsMs: number; session: number; sampleRate: number; data: Uint8Array };
 export type TalkInfo = { running: boolean; linked: boolean; blocksSent: number };
 export type StreamStatus = {
   state: "started" | "stopped" | "error";
@@ -446,9 +447,11 @@ export function onStreamVideo(cb: (f: VideoFrame) => void): () => void {
   );
 }
 
+type AudioFrameWire = { ptsMs: number; session: number; sampleRate: number; dataB64: string };
+
 export function onStreamAudio(cb: (a: AudioChunk) => void): () => void {
-  return subscribe<StreamFrameWire>("stream://audio", (f) =>
-    cb({ ptsMs: f.ptsMs, session: f.session, data: base64ToBytes(f.dataB64) }),
+  return subscribe<AudioFrameWire>("stream://audio", (f) =>
+    cb({ ptsMs: f.ptsMs, session: f.session, sampleRate: f.sampleRate, data: base64ToBytes(f.dataB64) }),
   );
 }
 

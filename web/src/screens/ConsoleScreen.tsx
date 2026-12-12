@@ -36,6 +36,7 @@ import {
   type LoginSession,
 } from "../lib/bridge";
 import { LiveDecoder, decoderSupported } from "../lib/decoder";
+import { PcmPlayer } from "../lib/playback";
 import { useToast } from "../lib/toast";
 import { IconButton } from "../components/ui";
 
@@ -162,6 +163,10 @@ export function ConsoleScreen({
   const [talking, setTalking] = useState(false);
   const [talkReady, setTalkReady] = useState(false);
   const talkingRef = useRef(false);
+  // Camera audio arrives as decoded PCM and is played through Web Audio.
+  // It starts muted: a camera microphone in a private room should never open
+  // on its own.
+  const playerRef = useRef<PcmPlayer | null>(null);
   const videoFrames = useRef(0);
   const audioFrames = useRef(0);
   // Set by the subscribe effect so the UI can report what the decoder drew.
@@ -213,6 +218,7 @@ export function ConsoleScreen({
     const offAudio = onStreamAudio((a) => {
       if (a.session !== activeSession.current) return;
       audioFrames.current += 1;
+      playerRef.current?.push(a.data, a.sampleRate);
     });
     const offStatus = onStreamStatus((s) => {
       if (s.session !== activeSession.current) return;
@@ -236,6 +242,24 @@ export function ConsoleScreen({
       decoder?.close();
     };
   }, [toast]);
+
+  // One player per screen. It is released on unmount so the audio device is
+  // not held open once the user leaves the camera view.
+  useEffect(() => {
+    const player = new PcmPlayer();
+    playerRef.current = player;
+    return () => {
+      playerRef.current = null;
+      player.close();
+    };
+  }, []);
+
+  function toggleMuted() {
+    const next = !muted;
+    setMuted(next);
+    // Called straight from the click so the audio context starts on a gesture.
+    playerRef.current?.setActive(!next);
+  }
 
   useEffect(() => {
     let last = videoFrames.current;
@@ -681,7 +705,7 @@ export function ConsoleScreen({
                 )}
                 {talking ? (talkReady ? "正在喊话" : "连接中") : "按住说话"}
               </button>
-              <IconButton label={muted ? "取消静音" : "静音"} onClick={() => setMuted((m) => !m)} className="size-9 rounded-lg border border-line bg-bg-soft/60">
+              <IconButton label={muted ? "取消静音" : "静音"} onClick={toggleMuted} className="size-9 rounded-lg border border-line bg-bg-soft/60">
                 {muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
               </IconButton>
             </div>

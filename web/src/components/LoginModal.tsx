@@ -112,6 +112,12 @@ export function LoginModal({
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             placeholder="摄像头用户名"
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void submit();
+              }
+            }}
           />
         </div>
         <div>
@@ -122,6 +128,7 @@ export function LoginModal({
             onChange={setPassword}
             placeholder="摄像头密码"
             invalid={!!error}
+            onEnter={submit}
           />
         </div>
       </div>

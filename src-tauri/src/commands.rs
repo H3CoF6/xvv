@@ -290,6 +290,17 @@ pub struct StreamFrameWire {
     pub data_b64: String,
 }
 
+/// Wire shape of an audio chunk: 16-bit little-endian PCM, mono, at
+/// `sample_rate`, already decoded from the camera's ADPCM blocks.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioFrameWire {
+    pub pts_ms: u64,
+    pub session: u64,
+    pub sample_rate: u32,
+    pub data_b64: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamStatusWire {
@@ -409,7 +420,12 @@ pub async fn start_stream(
         StreamEvent::Audio(chunk) => {
             let _ = sink_app.emit(
                 "stream://audio",
-                encode_frame("audio", chunk.pts_ms, 0, false, session, &chunk.data),
+                AudioFrameWire {
+                    pts_ms: chunk.pts_ms,
+                    session,
+                    sample_rate: chunk.sample_rate,
+                    data_b64: base64::engine::general_purpose::STANDARD.encode(&chunk.pcm),
+                },
             );
         }
         StreamEvent::Stopped => {
@@ -565,8 +581,10 @@ impl From<TalkInfoCore> for TalkInfoWire {
 /// Talk uses its own connection to the camera and its own handshake, so it is
 /// independent of [`start_stream`]: the picture can keep running, and talk can
 /// run without one. It still needs the login `handle`.
+/// `async` on purpose: the talk task is spawned onto a tokio runtime, and a
+/// synchronous command would run on the main thread where there is none.
 #[tauri::command]
-pub fn start_talk(
+pub async fn start_talk(
     state: State<'_, AppState>,
     ip: String,
     dev_id: u32,

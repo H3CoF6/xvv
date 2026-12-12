@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { Cctv, Eye, EyeOff, X } from "lucide-react";
+import { Eye, EyeOff, X } from "lucide-react";
 import {
   forwardRef,
   useEffect,
@@ -70,15 +70,18 @@ export function IconButton({
   );
 }
 
+/** Application mark: the same artwork the installer icons use. */
 export function Logo({ size = 44, className = "" }: { size?: number; className?: string }) {
   return (
-    <div
-      className={`relative grid place-items-center rounded-2xl bg-gradient-to-br from-brand via-brand to-cyan-500 text-[#04100e] shadow-[0_16px_40px_-18px_var(--brand)] ${className}`}
+    <img
+      src="/logo.png"
+      alt="xvv"
+      width={size}
+      height={size}
+      draggable={false}
+      className={`select-none rounded-2xl shadow-[0_16px_40px_-18px_var(--brand)] ${className}`}
       style={{ width: size, height: size }}
-    >
-      <div className="absolute inset-0 rounded-2xl bg-white/15" />
-      <Cctv className="relative" style={{ width: size * 0.55, height: size * 0.55 }} strokeWidth={2.1} />
-    </div>
+    />
   );
 }
 
@@ -116,6 +119,7 @@ export function PasswordField({
   autoFocus,
   invalid,
   icon,
+  onEnter,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -123,6 +127,8 @@ export function PasswordField({
   autoFocus?: boolean;
   invalid?: boolean;
   icon?: ReactNode;
+  /** Called when Enter is pressed in the field; mirrors the submit button. */
+  onEnter?: () => void;
 }) {
   const [show, setShow] = useState(false);
   return (
@@ -134,6 +140,12 @@ export function PasswordField({
       value={value}
       placeholder={placeholder}
       onChange={(e) => onChange(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          onEnter?.();
+        }
+      }}
       trailing={
         <button
           type="button"
