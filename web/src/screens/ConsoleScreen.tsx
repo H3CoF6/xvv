@@ -275,9 +275,15 @@ export function ConsoleScreen({
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <span className="flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[10.5px] font-medium text-emerald-400">
-            <span className="size-1.5 rounded-full bg-emerald-400" />
-            已登录
+          <span
+            className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-medium ${
+              session
+                ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-400"
+                : "border-line bg-bg-soft text-muted"
+            }`}
+          >
+            <span className={`size-1.5 rounded-full ${session ? "bg-emerald-400" : "bg-muted/50"}`} />
+            {session ? "已登录" : "未登录"}
           </span>
           <IconButton label="全屏" onClick={toggleFullscreen}>
             <Maximize2 className="size-4" />
@@ -328,7 +334,7 @@ export function ConsoleScreen({
                         ? "视频流已中断"
                         : streamState === "stopped"
                           ? "视频流已停止"
-                          : "等待视频流"}
+                          : "正在连接摄像头"}
                 </p>
                 <p className="mt-1 text-[11px] text-white/40">
                   {streamState === "connecting"
@@ -337,7 +343,7 @@ export function ConsoleScreen({
                       ? "需要支持 WebCodecs 的 WebKitGTK 2.46+"
                       : streamState === "error"
                         ? "请检查设备连接后重新进入"
-                        : "视频通道后端接入后，实时画面会显示在这里"}
+                        : "正在恢复会话，实时画面随后显示"}
                 </p>
               </div>
             </div>
