@@ -37,6 +37,8 @@ pub fn run() {
             commands::stop_stream,
             commands::stream_status,
             commands::ptz_move,
+            commands::set_light,
+            commands::set_night_vision,
         ])
         .setup(|_app| {
             // Discovery starts from the UI once the app is unlocked.

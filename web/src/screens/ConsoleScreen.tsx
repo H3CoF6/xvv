@@ -9,7 +9,10 @@ import {
   Cctv,
   Clock3,
   Crosshair,
+  Lightbulb,
+  LightbulbOff,
   Maximize2,
+  MoonStar,
   Radio,
   Square,
   Video,
@@ -27,6 +30,7 @@ import {
   onStreamStatus,
   onStreamVideo,
   type DeviceInfo,
+  type LightMode,
   type LoginSession,
 } from "../lib/bridge";
 import { LiveDecoder, decoderSupported } from "../lib/decoder";
@@ -46,6 +50,44 @@ const PTZ_REPEAT_MS = 200;
 const ZOOM_MIN = 1;
 const ZOOM_MAX = 4;
 const ZOOM_STEP = 1.25;
+
+/** The three states the camera accepts for light and night vision. */
+const MODES: { value: LightMode; label: string }[] = [
+  { value: "on", label: "开" },
+  { value: "off", label: "关" },
+  { value: "auto", label: "自动" },
+];
+
+/** Segmented on/off/auto switch for a device function. */
+function ModeSwitch({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: LightMode | null;
+  onChange: (mode: LightMode) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="flex items-center gap-0.5 rounded-lg border border-line bg-bg-soft/60 p-0.5">
+      {MODES.map((m) => (
+        <button
+          key={m.value}
+          onClick={() => onChange(m.value)}
+          disabled={disabled}
+          aria-pressed={value === m.value}
+          className={`rounded-md px-2 py-1 text-[10.5px] transition-colors disabled:opacity-40 ${
+            value === m.value
+              ? "bg-brand/15 text-brand"
+              : "text-muted hover:text-fg"
+          }`}
+        >
+          {m.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function DPad({
   onPress,
@@ -108,6 +150,10 @@ export function ConsoleScreen({
   // Local magnification of the canvas. The vendor app zooms the picture on the
   // client rather than driving a motor, so this needs no device support.
   const [zoom, setZoom] = useState(ZOOM_MIN);
+  // The camera echoes no status for these, so the last choice is shown as the
+  // current one. `null` means the user has not touched it this session.
+  const [light, setLight] = useState<LightMode | null>(null);
+  const [night, setNight] = useState<LightMode | null>(null);
   const videoFrames = useRef(0);
   const audioFrames = useRef(0);
   // Set by the subscribe effect so the UI can report what the decoder drew.
@@ -298,6 +344,23 @@ export function ConsoleScreen({
       }
     };
   }, []);
+
+  // Light and night vision are one-shot commands. The camera has no status
+  // channel for them, so the UI records the requested mode optimistically and
+  // warns when the frame could not be sent (no live socket).
+  function chooseLight(mode: LightMode) {
+    setLight(mode);
+    api.setLight(mode).then((sent) => {
+      if (!sent) toast.push("灯光命令未送达", { description: "视频流未连接", tone: "error" });
+    }).catch(() => {});
+  }
+
+  function chooseNight(mode: LightMode) {
+    setNight(mode);
+    api.setNightVision(mode).then((sent) => {
+      if (!sent) toast.push("夜视命令未送达", { description: "视频流未连接", tone: "error" });
+    }).catch(() => {});
+  }
 
   function snapshot() {
     toast.push("已请求截图", { description: "后端接入后会把截图保存到图片目录。", tone: "info" });
@@ -493,12 +556,30 @@ export function ConsoleScreen({
             </div>
           </div>
 
-          <div className="flex flex-1 items-center justify-between gap-4 rounded-2xl border border-line bg-panel/70 px-4 py-3 backdrop-blur-sm">
-            <div className="flex items-center gap-2 text-[11px] text-muted">
-              <Radio className="size-3.5 text-brand/70" />
-              控制通道未连接
+          <div className="flex flex-1 flex-col justify-center gap-2.5 rounded-2xl border border-line bg-panel/70 px-4 py-3 backdrop-blur-sm">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-[11px] text-muted">
+                <Radio className={`size-3.5 ${streamState === "live" ? "text-brand/70" : "text-muted/50"}`} />
+                {streamState === "live" ? "控制通道已连接" : "控制通道未连接"}
+              </div>
+              <div className="flex items-center gap-4">
+                <div className="flex items-center gap-2">
+                  {light === "off" ? (
+                    <LightbulbOff className="size-3.5 text-muted" />
+                  ) : (
+                    <Lightbulb className={`size-3.5 ${light === "on" ? "text-amber-300" : "text-muted"}`} />
+                  )}
+                  <span className="text-[11px] text-muted">灯光</span>
+                  <ModeSwitch value={light} onChange={chooseLight} />
+                </div>
+                <div className="flex items-center gap-2">
+                  <MoonStar className={`size-3.5 ${night === "on" ? "text-brand" : "text-muted"}`} />
+                  <span className="text-[11px] text-muted">夜视</span>
+                  <ModeSwitch value={night} onChange={chooseNight} />
+                </div>
+              </div>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center justify-end gap-1.5">
               <button
                 onClick={snapshot}
                 aria-label="截图"

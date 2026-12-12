@@ -239,6 +239,8 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
     case "stream_status":
       return mock.stream as T;
     case "ptz_move":
+    case "set_light":
+    case "set_night_vision":
       return Boolean(mock.stream?.running) as T;
     case "start_discovery":
       mockStartDiscovery();
@@ -302,6 +304,10 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 // Public API
 // ---------------------------------------------------------------------------
 
+/** Device control modes shared by the light and night-vision commands. */
+export type LightMode = "on" | "off" | "auto";
+const LIGHT_ACTIONS: Record<LightMode, number> = { on: 1001, off: 1002, auto: 1003 };
+
 export const api = {
   appStatus: () => call<AppStatus>("app_status"),
   checkPasswordPolicy: (password: string) => call<PolicyCheck>("check_password_policy", { password }),
@@ -352,6 +358,25 @@ export const api = {
       up: Boolean(dir.up),
       down: Boolean(dir.down),
       step: step ?? null,
+    }),
+
+  /** Switch the white light on/off/auto. Resolves `false` without a stream. */
+  setLight: (mode: LightMode, intensity?: number) =>
+    call<boolean>("set_light", {
+      action: LIGHT_ACTIONS[mode],
+      intensity: intensity ?? null,
+      save: true,
+    }),
+
+  /**
+   * Switch night vision. `star` sets the star-light mode in the same frame;
+   * omit it to leave that field at 0.
+   */
+  setNightVision: (mode: LightMode, star?: LightMode) =>
+    call<boolean>("set_night_vision", {
+      action: LIGHT_ACTIONS[mode],
+      star: star ? LIGHT_ACTIONS[star] : null,
+      save: true,
     }),
 };
 

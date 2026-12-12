@@ -509,6 +509,36 @@ pub fn ptz_move(
     send_control(&state, frame)
 }
 
+/// Switch the camera's white light: `on` 1001 / `off` 1002 / `auto` 1003.
+///
+/// `save` asks the camera to persist the choice across power cycles; the
+/// vendor app always sets it, so callers normally pass `true`.
+#[tauri::command]
+pub fn set_light(
+    state: State<'_, AppState>,
+    action: u32,
+    intensity: Option<u8>,
+    save: Option<bool>,
+) -> Result<bool, XvvError> {
+    let frame = control::build_light(action, intensity.unwrap_or(0), save.unwrap_or(true));
+    send_control(&state, frame)
+}
+
+/// Switch night vision and optionally the star-light mode on cmd 197.
+///
+/// `action` is the night-vision mode (1001/1002/1003) and `star` the star-light
+/// mode with the same values; an existing `star` of 0 leaves that field at 0.
+#[tauri::command]
+pub fn set_night_vision(
+    state: State<'_, AppState>,
+    action: u32,
+    star: Option<u32>,
+    save: Option<bool>,
+) -> Result<bool, XvvError> {
+    let frame = control::build_night_vision(action, star.unwrap_or(0), save.unwrap_or(true));
+    send_control(&state, frame)
+}
+
 fn send_control(state: &State<'_, AppState>, frame: [u8; control::CONTROL_LEN]) -> Result<bool, XvvError> {
     let guard = state
         .stream
