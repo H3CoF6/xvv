@@ -238,6 +238,8 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
       return undefined as T;
     case "stream_status":
       return mock.stream as T;
+    case "ptz_move":
+      return Boolean(mock.stream?.running) as T;
     case "start_discovery":
       mockStartDiscovery();
       return undefined as T;
@@ -337,6 +339,20 @@ export const api = {
   ) => call<void>("start_stream", { ip, devId, handle, stream, audio, session }),
   stopStream: (session?: number) => call<void>("stop_stream", { session }),
   streamStatus: () => call<StreamInfo | null>("stream_status"),
+
+  /**
+   * One PTZ nudge. Control frames ride the live socket, so this resolves
+   * `false` when no stream is running. The camera repeats nothing: hold a
+   * direction by calling this periodically.
+   */
+  ptzMove: (dir: { left?: boolean; right?: boolean; up?: boolean; down?: boolean }, step?: number) =>
+    call<boolean>("ptz_move", {
+      left: Boolean(dir.left),
+      right: Boolean(dir.right),
+      up: Boolean(dir.up),
+      down: Boolean(dir.down),
+      step: step ?? null,
+    }),
 };
 
 export function onDiscovery(cb: (delta: DiscoveryDelta) => void): () => void {

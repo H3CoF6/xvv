@@ -13,8 +13,9 @@ use crate::credentials::{self, CredentialView, StoredCredential};
 use crate::error::XvvError;
 use crate::net::discover_svc::{self, DeviceSnapshot, DiscoveryConfig};
 use crate::net::stream_svc::{
-    self, FrameSink, StreamConfig, StreamEvent, StreamInfo as StreamInfoCore,
+    self, ControlCommand, FrameSink, StreamConfig, StreamEvent, StreamInfo as StreamInfoCore,
 };
+use crate::protocol::control::{self, PtzDir};
 use crate::protocol::login::{self, LoginSession};
 use crate::state::{ActiveStream, AppState};
 
@@ -483,4 +484,38 @@ pub fn stream_status(state: State<'_, AppState>) -> Result<Option<StreamInfoWire
         .lock()
         .map_err(|_| XvvError::Config("state poisoned".into()))?;
     Ok(guard.as_ref().map(|active| active.handle.info().into()))
+}
+
+/// One PTZ nudge.
+///
+/// Control frames share the live socket, so this is only meaningful while a
+/// stream is running; without one the camera simply receives nothing.
+#[tauri::command]
+pub fn ptz_move(
+    state: State<'_, AppState>,
+    left: bool,
+    right: bool,
+    up: bool,
+    down: bool,
+    step: Option<u16>,
+) -> Result<bool, XvvError> {
+    let dir = PtzDir {
+        left,
+        right,
+        up,
+        down,
+    };
+    let frame = control::build_ptz(dir, 0, step.unwrap_or(0));
+    send_control(&state, frame)
+}
+
+fn send_control(state: &State<'_, AppState>, frame: [u8; control::CONTROL_LEN]) -> Result<bool, XvvError> {
+    let guard = state
+        .stream
+        .lock()
+        .map_err(|_| XvvError::Config("state poisoned".into()))?;
+    let Some(active) = guard.as_ref() else {
+        return Ok(false);
+    };
+    Ok(active.handle.control(ControlCommand(frame)))
 }

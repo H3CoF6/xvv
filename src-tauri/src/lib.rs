@@ -36,6 +36,7 @@ pub fn run() {
             commands::start_stream,
             commands::stop_stream,
             commands::stream_status,
+            commands::ptz_move,
         ])
         .setup(|_app| {
             // Discovery starts from the UI once the app is unlocked.

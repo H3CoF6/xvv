@@ -20,7 +20,7 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
 
 use crate::error::XvvError;
@@ -85,12 +85,25 @@ pub enum StreamEvent {
     Error(String),
 }
 
+/// A control frame destined for the live socket, as a raw 16-byte buffer.
+///
+/// The buffer is built in [`crate::protocol::control`]; keeping the transport
+/// generic means a new command only touches that module.
+#[derive(Debug, Clone, Copy)]
+pub struct ControlCommand(pub [u8; crate::protocol::control::CONTROL_LEN]);
+
 /// Callback invoked for every event. Must be cheap: it runs on the stream task.
 pub type FrameSink = Arc<dyn Fn(StreamEvent) + Send + Sync>;
 
 /// Handle to a running stream task.
+///
+/// Doubles as the control-channel entry point: the vendor library sends
+/// control commands on the very same TCP socket as the media stream, so the
+/// only way to address the camera's PTZ/light functions is through the task
+/// that owns it.
 pub struct StreamHandle {
     info: Arc<Mutex<StreamInfo>>,
+    control_tx: mpsc::UnboundedSender<ControlCommand>,
     stop_tx: Option<oneshot::Sender<()>>,
 }
 
@@ -98,6 +111,14 @@ impl StreamHandle {
     /// Current snapshot (running flips to `false` once the task exits).
     pub fn info(&self) -> StreamInfo {
         lock_info(&self.info).clone()
+    }
+
+    /// Send a 16-byte control frame on the live socket.
+    ///
+    /// Returns `false` if the session has already ended; the command is
+    /// silently dropped rather than queued for a socket that no longer exists.
+    pub fn control(&self, command: ControlCommand) -> bool {
+        self.control_tx.send(command).is_ok()
     }
 
     /// Stop the background task.
@@ -126,6 +147,7 @@ fn lock_info(info: &Mutex<StreamInfo>) -> MutexGuard<'_, StreamInfo> {
 /// Spawn the PLAY session. Returns as soon as the task is scheduled; connection
 /// and handshake failures surface as [`StreamEvent::Error`].
 pub fn spawn(config: StreamConfig, sink: FrameSink) -> Result<StreamHandle, XvvError> {
+    let (control_tx, control_rx) = mpsc::unbounded_channel::<ControlCommand>();
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
     let info = Arc::new(Mutex::new(StreamInfo {
         width: 0,
@@ -139,7 +161,7 @@ pub fn spawn(config: StreamConfig, sink: FrameSink) -> Result<StreamHandle, XvvE
     let task_info = Arc::clone(&info);
     let task_sink = Arc::clone(&sink);
     tokio::spawn(async move {
-        let outcome = run_session(config, &task_sink, task_info.as_ref(), stop_rx).await;
+        let outcome = run_session(config, &task_sink, task_info.as_ref(), control_rx, stop_rx).await;
         lock_info(&task_info).running = false;
         match outcome {
             Ok(()) => task_sink(StreamEvent::Stopped),
@@ -152,6 +174,7 @@ pub fn spawn(config: StreamConfig, sink: FrameSink) -> Result<StreamHandle, XvvE
 
     Ok(StreamHandle {
         info,
+        control_tx,
         stop_tx: Some(stop_tx),
     })
 }
@@ -160,6 +183,7 @@ async fn run_session(
     config: StreamConfig,
     sink: &FrameSink,
     info: &Mutex<StreamInfo>,
+    mut control_rx: mpsc::UnboundedReceiver<ControlCommand>,
     mut stop_rx: oneshot::Receiver<()>,
 ) -> Result<(), XvvError> {
     let addr = SocketAddr::new(config.ip, MAIN_PORT);
@@ -202,6 +226,14 @@ async fn run_session(
 
     loop {
         tokio::select! {
+            // Frames are written on the same socket the camera streams from,
+            // exactly like the vendor's actionCtrlThreadFunc.
+            Some(command) = control_rx.recv() => {
+                if let Err(e) = socket.write_all(&command.0).await {
+                    return Err(XvvError::Network(format!("control write failed: {e}")));
+                }
+            }
+
             _ = &mut stop_rx => {
                 let _ = socket.shutdown().await;
                 return Ok(());

@@ -35,17 +35,38 @@ import { IconButton } from "../components/ui";
 
 type StreamState = "idle" | "connecting" | "live" | "stopped" | "error" | "no-decoder";
 
+type Direction = "up" | "down" | "left" | "right";
+
 /** Monotonic stream session ids, allocated before the backend call is sent. */
 let sessionSeq = 0;
 const nextStreamId = () => ++sessionSeq;
 
-function DPad({ onMove }: { onMove: (dir: string) => void }) {
-  const button = (dir: string, Icon: typeof ArrowUp, position: string, label: string) => (
+/** Repeat interval while a PTZ button is held; the camera does one nudge per frame. */
+const PTZ_REPEAT_MS = 200;
+const ZOOM_MIN = 1;
+const ZOOM_MAX = 4;
+const ZOOM_STEP = 1.25;
+
+function DPad({
+  onPress,
+  onRelease,
+}: {
+  onPress: (dir: Direction) => void;
+  onRelease: (dir: Direction) => void;
+}) {
+  const button = (dir: Direction, Icon: typeof ArrowUp, position: string, label: string) => (
     <button
       key={dir}
-      onClick={() => onMove(dir)}
       aria-label={label}
       title={label}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        onPress(dir);
+      }}
+      onPointerUp={() => onRelease(dir)}
+      onPointerCancel={() => onRelease(dir)}
+      onPointerLeave={() => onRelease(dir)}
+      onContextMenu={(e) => e.preventDefault()}
       className={`${position} grid size-9 place-items-center rounded-lg border border-line bg-panel/70 text-muted transition-all duration-150 hover:border-brand/50 hover:bg-brand-soft hover:text-brand active:scale-90`}
     >
       <Icon className="size-4" />
@@ -84,10 +105,16 @@ export function ConsoleScreen({
   const [streamState, setStreamState] = useState<StreamState>("idle");
   const [streamSize, setStreamSize] = useState<{ width: number; height: number } | null>(null);
   const [stats, setStats] = useState({ fps: 0, frames: 0, audio: 0 });
+  // Local magnification of the canvas. The vendor app zooms the picture on the
+  // client rather than driving a motor, so this needs no device support.
+  const [zoom, setZoom] = useState(ZOOM_MIN);
   const videoFrames = useRef(0);
   const audioFrames = useRef(0);
   // Set by the subscribe effect so the UI can report what the decoder drew.
   const decodedFrames = useRef(0);
+  // Directions currently held down, mirrored into a ref so the repeat timer
+  // reads the latest state without being restarted on every press.
+  const heldDirs = useRef(new Set<Direction>());
   const toast = useToast();
 
   useEffect(() => {
@@ -233,7 +260,44 @@ export function ConsoleScreen({
 
   const time = now.toLocaleTimeString("zh-CN", { hour12: false });
 
-  const notReady = (what: string) => toast.push(`${what}功能待接入`, { description: "后端视频流与控制通道完成后启用。" });
+  // A held direction repeats, because one frame is one small nudge. Releasing
+  // sends a stop frame so the camera never keeps moving after the user lets go.
+  // Panels that only support one axis simply ignore the other one.
+  function sendPtz() {
+    const dirs = heldDirs.current;
+    api
+      .ptzMove({
+        left: dirs.has("left"),
+        right: dirs.has("right"),
+        up: dirs.has("up"),
+        down: dirs.has("down"),
+      })
+      .catch(() => {});
+  }
+
+  function pressDir(dir: Direction) {
+    if (heldDirs.current.has(dir)) return;
+    heldDirs.current.add(dir);
+    sendPtz();
+  }
+
+  function releaseDir(dir: Direction) {
+    if (!heldDirs.current.delete(dir)) return;
+    sendPtz();
+  }
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (heldDirs.current.size > 0) sendPtz();
+    }, PTZ_REPEAT_MS);
+    return () => {
+      window.clearInterval(id);
+      if (heldDirs.current.size > 0) {
+        heldDirs.current.clear();
+        sendPtz();
+      }
+    };
+  }, []);
 
   function snapshot() {
     toast.push("已请求截图", { description: "后端接入后会把截图保存到图片目录。", tone: "info" });
@@ -312,7 +376,11 @@ export function ConsoleScreen({
 
           {/* The canvas is sized to the decoded frame and drawn by the
               WebCodecs sink; the backdrop stays visible until the first frame. */}
-          <canvas ref={canvasRef} className="absolute inset-0 size-full object-contain" />
+          <canvas
+            ref={canvasRef}
+            className="absolute inset-0 size-full object-contain transition-transform duration-200 ease-out"
+            style={{ transform: `scale(${zoom})` }}
+          />
 
           {streamState !== "live" && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-4">
@@ -401,24 +469,27 @@ export function ConsoleScreen({
 
         <div className="flex items-stretch gap-4">
           <div className="flex items-center gap-4 rounded-2xl border border-line bg-panel/70 px-4 py-3 backdrop-blur-sm">
-            <DPad onMove={(dir) => notReady(`云台${dir === "up" ? "上移" : dir === "down" ? "下移" : dir === "left" ? "左移" : "右移"}`)} />
+            <DPad onPress={pressDir} onRelease={releaseDir} />
             <div className="flex flex-col gap-1.5">
               <button
-                onClick={() => notReady("变焦")}
+                onClick={() => setZoom((z) => Math.min(ZOOM_MAX, z * ZOOM_STEP))}
+                disabled={zoom >= ZOOM_MAX}
                 title="放大"
                 aria-label="放大"
-                className="grid size-8 place-items-center rounded-lg border border-line bg-bg-soft/60 text-muted transition-colors hover:border-brand/40 hover:text-brand"
+                className="grid size-8 place-items-center rounded-lg border border-line bg-bg-soft/60 text-muted transition-colors hover:border-brand/40 hover:text-brand disabled:opacity-40"
               >
                 <ZoomIn className="size-4" />
               </button>
               <button
-                onClick={() => notReady("变焦")}
+                onClick={() => setZoom((z) => Math.max(ZOOM_MIN, z / ZOOM_STEP))}
+                disabled={zoom <= ZOOM_MIN}
                 title="缩小"
                 aria-label="缩小"
-                className="grid size-8 place-items-center rounded-lg border border-line bg-bg-soft/60 text-muted transition-colors hover:border-brand/40 hover:text-brand"
+                className="grid size-8 place-items-center rounded-lg border border-line bg-bg-soft/60 text-muted transition-colors hover:border-brand/40 hover:text-brand disabled:opacity-40"
               >
                 <ZoomOut className="size-4" />
               </button>
+              <span className="text-center text-[10px] tabular-nums text-muted/70">{zoom.toFixed(1)}×</span>
             </div>
           </div>
 
