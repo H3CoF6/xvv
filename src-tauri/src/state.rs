@@ -8,10 +8,12 @@ use std::sync::Mutex;
 
 use crate::auth::KEY_LEN;
 use crate::net::discover_svc::DiscoveryHandle;
+use crate::net::stream_svc::StreamHandle;
 
 #[derive(Default)]
 pub struct AppState {
     pub discovery: Mutex<Option<DiscoveryHandle>>,
+    pub stream: Mutex<Option<StreamHandle>>,
     pub vault_key: Mutex<Option<[u8; KEY_LEN]>>,
 }
 

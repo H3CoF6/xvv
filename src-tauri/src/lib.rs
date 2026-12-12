@@ -33,6 +33,9 @@ pub fn run() {
             commands::load_credential,
             commands::list_credentials,
             commands::delete_credential,
+            commands::start_stream,
+            commands::stop_stream,
+            commands::stream_status,
         ])
         .setup(|_app| {
             // Discovery starts from the UI once the app is unlocked.
@@ -41,11 +44,18 @@ pub fn run() {
         .build(tauri::generate_context!("tauri.conf.json"))
         .expect("failed to build tauri app")
         .run(|app, event| {
-            if let tauri::RunEvent::ExitRequested { .. } = event
-                && let Ok(mut guard) = app.state::<AppState>().discovery.lock()
-                && let Some(handle) = guard.take()
-            {
-                handle.stop();
+            if let tauri::RunEvent::ExitRequested { .. } = event {
+                let state = app.state::<AppState>();
+                if let Ok(mut guard) = state.discovery.lock()
+                    && let Some(handle) = guard.take()
+                {
+                    handle.stop();
+                }
+                if let Ok(mut guard) = state.stream.lock()
+                    && let Some(handle) = guard.take()
+                {
+                    handle.stop();
+                }
             }
         });
 }

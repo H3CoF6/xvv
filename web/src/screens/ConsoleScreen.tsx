@@ -20,9 +20,18 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { DeviceInfo, LoginSession } from "../lib/bridge";
+import {
+  api,
+  onStreamAudio,
+  onStreamStatus,
+  onStreamVideo,
+  type DeviceInfo,
+  type LoginSession,
+} from "../lib/bridge";
 import { useToast } from "../lib/toast";
 import { IconButton } from "../components/ui";
+
+type StreamState = "idle" | "connecting" | "live" | "stopped" | "error";
 
 function DPad({ onMove }: { onMove: (dir: string) => void }) {
   const button = (dir: string, Icon: typeof ArrowUp, position: string, label: string) => (
@@ -61,10 +70,16 @@ export function ConsoleScreen({
   onBack: () => void;
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
   const [muted, setMuted] = useState(true);
   const [recording, setRecording] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [now, setNow] = useState(() => new Date());
+  const [streamState, setStreamState] = useState<StreamState>("idle");
+  const [streamSize, setStreamSize] = useState<{ width: number; height: number } | null>(null);
+  const [stats, setStats] = useState({ fps: 0, frames: 0, audio: 0 });
+  const videoFrames = useRef(0);
+  const audioFrames = useRef(0);
   const toast = useToast();
 
   useEffect(() => {
@@ -80,6 +95,88 @@ export function ConsoleScreen({
     const id = window.setInterval(() => setElapsed((e) => e + 1), 1000);
     return () => window.clearInterval(id);
   }, [recording]);
+
+  // Subscribe to stream events once. Frames only bump refs; a 1 s timer folds
+  // them into display state so the component does not re-render per frame.
+  useEffect(() => {
+    const offVideo = onStreamVideo(() => {
+      videoFrames.current += 1;
+    });
+    const offAudio = onStreamAudio(() => {
+      audioFrames.current += 1;
+    });
+    const offStatus = onStreamStatus((s) => {
+      if (s.state === "started") {
+        setStreamState("live");
+        if (s.width && s.height) setStreamSize({ width: s.width, height: s.height });
+      } else if (s.state === "stopped") {
+        setStreamState("stopped");
+      } else if (s.state === "error") {
+        setStreamState("error");
+        toast.push("视频流中断", { description: s.message ?? "无法建立视频通道", tone: "error" });
+      }
+    });
+    return () => {
+      offVideo();
+      offAudio();
+      offStatus();
+    };
+  }, [toast]);
+
+  useEffect(() => {
+    let last = videoFrames.current;
+    const id = window.setInterval(() => {
+      const total = videoFrames.current;
+      setStats({ fps: total - last, frames: total, audio: audioFrames.current });
+      last = total;
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Start on mount (or when the session changes), stop on unmount.
+  const sid = session?.sid;
+  useEffect(() => {
+    if (!sid) {
+      setStreamState("idle");
+      return;
+    }
+    let cancelled = false;
+    videoFrames.current = 0;
+    audioFrames.current = 0;
+    setStats({ fps: 0, frames: 0, audio: 0 });
+    setStreamState("connecting");
+    api
+      .startStream(device.ip, device.devId, sid, 0, true)
+      .then(() => {
+        // StrictMode / fast navigation can unmount before the command lands.
+        if (cancelled) {
+          api.stopStream().catch(() => {});
+          return;
+        }
+        // The status event carries the resolution on real hardware; the mock
+        // never emits events, so fall back to the status snapshot.
+        api
+          .streamStatus()
+          .then((info) => {
+            if (cancelled || !info?.running || !info.width) return;
+            setStreamState("live");
+            setStreamSize({ width: info.width, height: info.height });
+          })
+          .catch(() => {});
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setStreamState("error");
+        toast.push("视频流启动失败", {
+          description: e instanceof Error ? e.message : String(e),
+          tone: "error",
+        });
+      });
+    return () => {
+      cancelled = true;
+      api.stopStream().catch(() => {});
+    };
+  }, [device.ip, device.devId, sid, toast]);
 
   const time = now.toLocaleTimeString("zh-CN", { hour12: false });
 
@@ -154,29 +251,57 @@ export function ConsoleScreen({
           </div>
           <div className="grain absolute inset-0 opacity-[0.15]" />
 
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-4">
-            <motion.div
-              animate={{ scale: [1, 1.04, 1], opacity: [0.85, 1, 0.85] }}
-              transition={{ duration: 4.5, repeat: Infinity, ease: "easeInOut" }}
-              className="relative grid size-20 place-items-center rounded-3xl border border-brand/25 bg-brand/5 text-brand"
-            >
-              <Cctv className="size-9" strokeWidth={1.4} />
-              <span className="absolute inset-0 rounded-3xl border border-brand/10" />
-            </motion.div>
-            <div className="text-center">
-              <p className="text-[13px] font-medium text-white/85">等待视频流</p>
-              <p className="mt-1 text-[11px] text-white/40">视频通道后端接入后，实时画面会显示在这里</p>
+          {/* Frame sink: decoding lands in a later phase, so the canvas only
+              occupies the stage and receives frames once a decoder is wired. */}
+          <canvas ref={canvasRef} className="absolute inset-0 size-full" />
+
+          {streamState !== "live" && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-4">
+              <motion.div
+                animate={{ scale: [1, 1.04, 1], opacity: [0.85, 1, 0.85] }}
+                transition={{ duration: 4.5, repeat: Infinity, ease: "easeInOut" }}
+                className="relative grid size-20 place-items-center rounded-3xl border border-brand/25 bg-brand/5 text-brand"
+              >
+                <Cctv className="size-9" strokeWidth={1.4} />
+                <span className="absolute inset-0 rounded-3xl border border-brand/10" />
+              </motion.div>
+              <div className="text-center">
+                <p className="text-[13px] font-medium text-white/85">
+                  {streamState === "connecting"
+                    ? "正在建立视频通道"
+                    : streamState === "error"
+                      ? "视频流已中断"
+                      : streamState === "stopped"
+                        ? "视频流已停止"
+                        : "等待视频流"}
+                </p>
+                <p className="mt-1 text-[11px] text-white/40">
+                  {streamState === "connecting"
+                    ? "正在等待设备返回画面参数"
+                    : streamState === "error"
+                      ? "请检查设备连接后重新进入"
+                      : "视频通道后端接入后，实时画面会显示在这里"}
+                </p>
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="pointer-events-none absolute inset-x-4 top-4 flex items-start justify-between">
             <div className="flex items-center gap-2">
               <span className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-[10px] font-medium text-white/70 backdrop-blur">
-                <span className="size-1.5 rounded-full bg-white/30" />
+                <span
+                  className={`size-1.5 rounded-full ${
+                    streamState === "live"
+                      ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]"
+                      : streamState === "error"
+                        ? "bg-red-400"
+                        : "bg-white/30"
+                  }`}
+                />
                 LIVE
               </span>
-              <span className="rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-[10px] text-white/50 backdrop-blur">
-                待接入
+              <span className="rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-[10px] tabular-nums text-white/50 backdrop-blur">
+                {streamSize ? `${streamSize.width}×${streamSize.height}` : "待接入"}
               </span>
             </div>
             <div className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-[10px] tabular-nums text-white/60 backdrop-blur">
@@ -184,6 +309,20 @@ export function ConsoleScreen({
               {time}
             </div>
           </div>
+
+          {streamState === "live" && (
+            <div className="pointer-events-none absolute bottom-4 right-4 flex items-center gap-2 rounded-lg border border-white/10 bg-black/40 px-2.5 py-1 text-[10px] tabular-nums text-white/60 backdrop-blur">
+              <span>{stats.fps} fps</span>
+              <span className="text-white/25">·</span>
+              <span>已接收 {stats.frames} 帧</span>
+              {stats.audio > 0 && (
+                <>
+                  <span className="text-white/25">·</span>
+                  <span>音频 {stats.audio}</span>
+                </>
+              )}
+            </div>
+          )}
 
           {recording && (
             <motion.div

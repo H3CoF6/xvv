@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::Engine;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_store::StoreExt;
@@ -11,6 +12,9 @@ use crate::auth::{self, KEY_LEN};
 use crate::credentials::{self, CredentialView, StoredCredential};
 use crate::error::XvvError;
 use crate::net::discover_svc::{self, DeviceSnapshot, DiscoveryConfig};
+use crate::net::stream_svc::{
+    self, FrameSink, StreamConfig, StreamEvent, StreamInfo as StreamInfoCore,
+};
 use crate::protocol::login::{self, LoginSession};
 use crate::state::AppState;
 
@@ -266,4 +270,177 @@ pub fn list_credentials(app: AppHandle) -> Result<Vec<StoredCredential>, XvvErro
 #[tauri::command]
 pub fn delete_credential(app: AppHandle, dev_id: u32) -> Result<(), XvvError> {
     credentials::delete_credential(&app, dev_id)
+}
+
+// ---------------------------------------------------------------------------
+// Live stream (PLAY)
+// ---------------------------------------------------------------------------
+
+/// Wire shape of a media frame: binary payload travels as base64 so the
+/// JSON event does not degrade into a `Vec<u8>` number array.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamFrameWire {
+    pub kind: String,
+    pub pts_ms: u64,
+    pub fps: u16,
+    pub data_b64: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamStatusWire {
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamInfoWire {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u16,
+    pub audio: bool,
+    pub running: bool,
+}
+
+impl From<StreamInfoCore> for StreamInfoWire {
+    fn from(info: StreamInfoCore) -> Self {
+        Self {
+            width: info.width,
+            height: info.height,
+            fps: info.fps,
+            audio: info.audio,
+            running: info.running,
+        }
+    }
+}
+
+fn encode_frame(kind: &str, pts_ms: u64, fps: u16, data: &[u8]) -> StreamFrameWire {
+    StreamFrameWire {
+        kind: kind.to_string(),
+        pts_ms,
+        fps,
+        data_b64: base64::engine::general_purpose::STANDARD.encode(data),
+    }
+}
+
+/// Start a live stream, replacing any session that is already running.
+#[tauri::command]
+pub async fn start_stream(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ip: String,
+    dev_id: u32,
+    handle: u32,
+    stream: u8,
+    audio: bool,
+) -> Result<(), XvvError> {
+    let ip: std::net::IpAddr = ip
+        .parse()
+        .map_err(|_| XvvError::Network(format!("invalid ip: {ip}")))?;
+
+    // Stop the previous session first; dropping the handle signals its task.
+    {
+        let mut guard = state
+            .stream
+            .lock()
+            .map_err(|_| XvvError::Config("state poisoned".into()))?;
+        if let Some(previous) = guard.take() {
+            previous.stop();
+        }
+    }
+
+    let sink_app = app.clone();
+    let sink: FrameSink = Arc::new(move |event| match event {
+        StreamEvent::Started(info) => {
+            let _ = sink_app.emit(
+                "stream://status",
+                StreamStatusWire {
+                    state: "started".into(),
+                    message: None,
+                    width: Some(info.width),
+                    height: Some(info.height),
+                },
+            );
+        }
+        StreamEvent::Video(chunk) => {
+            let _ = sink_app.emit(
+                "stream://video",
+                encode_frame("video", chunk.pts_ms, chunk.fps, &chunk.data),
+            );
+        }
+        StreamEvent::Audio(chunk) => {
+            let _ = sink_app.emit(
+                "stream://audio",
+                encode_frame("audio", chunk.pts_ms, 0, &chunk.data),
+            );
+        }
+        StreamEvent::Stopped => {
+            let _ = sink_app.emit(
+                "stream://status",
+                StreamStatusWire {
+                    state: "stopped".into(),
+                    message: None,
+                    width: None,
+                    height: None,
+                },
+            );
+        }
+        StreamEvent::Error(message) => {
+            let _ = sink_app.emit(
+                "stream://status",
+                StreamStatusWire {
+                    state: "error".into(),
+                    message: Some(message),
+                    width: None,
+                    height: None,
+                },
+            );
+        }
+    });
+
+    let config = StreamConfig {
+        ip,
+        dev_id,
+        handle,
+        stream,
+        audio,
+    };
+    let handle = stream_svc::spawn(config, sink)?;
+
+    let mut guard = state
+        .stream
+        .lock()
+        .map_err(|_| XvvError::Config("state poisoned".into()))?;
+    *guard = Some(handle);
+    Ok(())
+}
+
+/// Stop the current stream, if any.
+#[tauri::command]
+pub fn stop_stream(state: State<'_, AppState>) -> Result<(), XvvError> {
+    let mut guard = state
+        .stream
+        .lock()
+        .map_err(|_| XvvError::Config("state poisoned".into()))?;
+    if let Some(handle) = guard.take() {
+        handle.stop();
+    }
+    Ok(())
+}
+
+/// Snapshot of the current stream, if one has been started.
+#[tauri::command]
+pub fn stream_status(state: State<'_, AppState>) -> Result<Option<StreamInfoWire>, XvvError> {
+    let guard = state
+        .stream
+        .lock()
+        .map_err(|_| XvvError::Config("state poisoned".into()))?;
+    Ok(guard.as_ref().map(|handle| handle.info().into()))
 }

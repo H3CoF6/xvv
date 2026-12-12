@@ -43,6 +43,11 @@ export type Credential = { devId: number; username: string; password: string };
 
 export type PolicyCheck = { ok: boolean; violations: string[] };
 
+export type StreamInfo = { width: number; height: number; fps: number; audio: boolean; running: boolean };
+export type VideoFrame = { ptsMs: number; fps: number; data: Uint8Array };
+export type AudioChunk = { ptsMs: number; data: Uint8Array };
+export type StreamStatus = { state: string; message?: string; width?: number; height?: number };
+
 export type AppError = { kind: string; message: string };
 
 export class CommandError extends Error {
@@ -73,6 +78,7 @@ type MockState = {
   devices: Map<number, DeviceInfo>;
   listeners: Set<(d: DiscoveryDelta) => void>;
   discoveryTimer: number | null;
+  stream: StreamInfo | null;
 };
 
 const mock: MockState = {
@@ -83,6 +89,7 @@ const mock: MockState = {
   devices: new Map(),
   listeners: new Set(),
   discoveryTimer: null,
+  stream: null,
 };
 
 const MOCK_DEVICES: DeviceInfo[] = [
@@ -199,7 +206,17 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
       mock.devices.clear();
       if (mock.discoveryTimer !== null) window.clearInterval(mock.discoveryTimer);
       mock.discoveryTimer = null;
+      mock.stream = null;
       return undefined as T;
+    case "start_stream": {
+      mock.stream = { width: 1920, height: 1080, fps: 0, audio: Boolean(args?.audio), running: true };
+      return undefined as T;
+    }
+    case "stop_stream":
+      if (mock.stream) mock.stream = { ...mock.stream, running: false };
+      return undefined as T;
+    case "stream_status":
+      return mock.stream as T;
     case "start_discovery":
       mockStartDiscovery();
       return undefined as T;
@@ -284,6 +301,11 @@ export const api = {
     call<void>("save_credential", { devId, username, password }),
   loadCredential: (devId: number) => call<Credential | null>("load_credential", { devId }),
   deleteCredential: (devId: number) => call<void>("delete_credential", { devId }),
+
+  startStream: (ip: string, devId: number, handle: number, stream: number, audio: boolean) =>
+    call<void>("start_stream", { ip, devId, handle, stream, audio }),
+  stopStream: () => call<void>("stop_stream"),
+  streamStatus: () => call<StreamInfo | null>("stream_status"),
 };
 
 export function onDiscovery(cb: (delta: DiscoveryDelta) => void): () => void {
@@ -295,4 +317,46 @@ export function onDiscovery(cb: (delta: DiscoveryDelta) => void): () => void {
   }
   mock.listeners.add(cb);
   return () => mock.listeners.delete(cb);
+}
+
+// ---------------------------------------------------------------------------
+// Stream events
+// ---------------------------------------------------------------------------
+
+/** Wire payload for `stream://video` and `stream://audio`. */
+type StreamFrameWire = { ptsMs: number; fps: number; dataB64: string };
+
+/** Decode base64 to bytes without going through a UTF-8 string. */
+export function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function subscribe<T>(event: string, cb: (payload: T) => void): () => void {
+  if (isTauri) {
+    const unlisten = listen<T>(event, (e) => cb(e.payload));
+    return () => {
+      unlisten.then((fn) => fn()).catch(() => {});
+    };
+  }
+  // The browser mock never produces media frames or status transitions.
+  return () => {};
+}
+
+export function onStreamVideo(cb: (f: VideoFrame) => void): () => void {
+  return subscribe<StreamFrameWire>("stream://video", (f) =>
+    cb({ ptsMs: f.ptsMs, fps: f.fps, data: base64ToBytes(f.dataB64) }),
+  );
+}
+
+export function onStreamAudio(cb: (a: AudioChunk) => void): () => void {
+  return subscribe<StreamFrameWire>("stream://audio", (f) =>
+    cb({ ptsMs: f.ptsMs, data: base64ToBytes(f.dataB64) }),
+  );
+}
+
+export function onStreamStatus(cb: (s: StreamStatus) => void): () => void {
+  return subscribe<StreamStatus>("stream://status", cb);
 }
