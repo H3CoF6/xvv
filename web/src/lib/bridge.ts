@@ -43,10 +43,24 @@ export type Credential = { devId: number; username: string; password: string };
 
 export type PolicyCheck = { ok: boolean; violations: string[] };
 
-export type StreamInfo = { width: number; height: number; fps: number; audio: boolean; running: boolean };
-export type VideoFrame = { ptsMs: number; fps: number; data: Uint8Array };
-export type AudioChunk = { ptsMs: number; data: Uint8Array };
-export type StreamStatus = { state: string; message?: string; width?: number; height?: number };
+export type StreamInfo = {
+  width: number;
+  height: number;
+  fps: number;
+  audio: boolean;
+  running: boolean;
+  /** A keyframe has arrived; the picture is decodable. */
+  receiving: boolean;
+};
+export type VideoFrame = { ptsMs: number; fps: number; keyframe: boolean; session: number; data: Uint8Array };
+export type AudioChunk = { ptsMs: number; session: number; data: Uint8Array };
+export type StreamStatus = {
+  state: "started" | "stopped" | "error";
+  session: number;
+  message?: string;
+  width?: number;
+  height?: number;
+};
 
 export type AppError = { kind: string; message: string };
 
@@ -209,7 +223,14 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
       mock.stream = null;
       return undefined as T;
     case "start_stream": {
-      mock.stream = { width: 1920, height: 1080, fps: 0, audio: Boolean(args?.audio), running: true };
+      mock.stream = {
+        width: 1920,
+        height: 1080,
+        fps: 0,
+        audio: Boolean(args?.audio),
+        running: true,
+        receiving: false,
+      };
       return undefined as T;
     }
     case "stop_stream":
@@ -302,9 +323,19 @@ export const api = {
   loadCredential: (devId: number) => call<Credential | null>("load_credential", { devId }),
   deleteCredential: (devId: number) => call<void>("delete_credential", { devId }),
 
-  startStream: (ip: string, devId: number, handle: number, stream: number, audio: boolean) =>
-    call<void>("start_stream", { ip, devId, handle, stream, audio }),
-  stopStream: () => call<void>("stop_stream"),
+  /**
+   * `session` is chosen by the caller and echoed on every stream event, so a
+   * stale component can ignore events and stop only its own stream.
+   */
+  startStream: (
+    ip: string,
+    devId: number,
+    handle: number,
+    stream: number,
+    audio: boolean,
+    session: number,
+  ) => call<void>("start_stream", { ip, devId, handle, stream, audio, session }),
+  stopStream: (session?: number) => call<void>("stop_stream", { session }),
   streamStatus: () => call<StreamInfo | null>("stream_status"),
 };
 
@@ -324,7 +355,7 @@ export function onDiscovery(cb: (delta: DiscoveryDelta) => void): () => void {
 // ---------------------------------------------------------------------------
 
 /** Wire payload for `stream://video` and `stream://audio`. */
-type StreamFrameWire = { ptsMs: number; fps: number; dataB64: string };
+type StreamFrameWire = { ptsMs: number; fps: number; keyframe: boolean; session: number; dataB64: string };
 
 /** Decode base64 to bytes without going through a UTF-8 string. */
 export function base64ToBytes(b64: string): Uint8Array {
@@ -347,13 +378,13 @@ function subscribe<T>(event: string, cb: (payload: T) => void): () => void {
 
 export function onStreamVideo(cb: (f: VideoFrame) => void): () => void {
   return subscribe<StreamFrameWire>("stream://video", (f) =>
-    cb({ ptsMs: f.ptsMs, fps: f.fps, data: base64ToBytes(f.dataB64) }),
+    cb({ ptsMs: f.ptsMs, fps: f.fps, keyframe: f.keyframe, session: f.session, data: base64ToBytes(f.dataB64) }),
   );
 }
 
 export function onStreamAudio(cb: (a: AudioChunk) => void): () => void {
   return subscribe<StreamFrameWire>("stream://audio", (f) =>
-    cb({ ptsMs: f.ptsMs, data: base64ToBytes(f.dataB64) }),
+    cb({ ptsMs: f.ptsMs, session: f.session, data: base64ToBytes(f.dataB64) }),
   );
 }
 

@@ -10,10 +10,20 @@ use crate::auth::KEY_LEN;
 use crate::net::discover_svc::DiscoveryHandle;
 use crate::net::stream_svc::StreamHandle;
 
+/// The currently running stream and the UI session that owns it.
+///
+/// The session id is chosen by the frontend *before* it starts the stream, so
+/// it can tag every event and stop exactly its own stream: a cleanup from a
+/// superseded component can no longer kill the replacement session.
+pub struct ActiveStream {
+    pub session: u64,
+    pub handle: StreamHandle,
+}
+
 #[derive(Default)]
 pub struct AppState {
     pub discovery: Mutex<Option<DiscoveryHandle>>,
-    pub stream: Mutex<Option<StreamHandle>>,
+    pub stream: Mutex<Option<ActiveStream>>,
     pub vault_key: Mutex<Option<[u8; KEY_LEN]>>,
 }
 

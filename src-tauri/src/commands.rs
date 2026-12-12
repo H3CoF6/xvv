@@ -16,7 +16,7 @@ use crate::net::stream_svc::{
     self, FrameSink, StreamConfig, StreamEvent, StreamInfo as StreamInfoCore,
 };
 use crate::protocol::login::{self, LoginSession};
-use crate::state::AppState;
+use crate::state::{ActiveStream, AppState};
 
 /// Start (or restart) the background discovery service.
 #[tauri::command]
@@ -99,11 +99,7 @@ pub struct PasswordPolicyCheck {
 #[tauri::command]
 pub fn app_status(app: AppHandle, state: State<'_, AppState>) -> Result<AppStatus, XvvError> {
     let initialized = auth::load_record(&app)?.is_some();
-    let unlocked = state
-        .vault_key
-        .lock()
-        .map(|g| g.is_some())
-        .unwrap_or(false);
+    let unlocked = state.vault_key.lock().map(|g| g.is_some()).unwrap_or(false);
     Ok(AppStatus {
         initialized,
         unlocked,
@@ -284,6 +280,11 @@ pub struct StreamFrameWire {
     pub kind: String,
     pub pts_ms: u64,
     pub fps: u16,
+    /// True for a keyframe; a decoder must (re)start on one of these.
+    pub keyframe: bool,
+    /// Id of the `start_stream` call that produced the frame. The UI drops
+    /// frames from a session it has already replaced.
+    pub session: u64,
     pub data_b64: String,
 }
 
@@ -291,6 +292,8 @@ pub struct StreamFrameWire {
 #[serde(rename_all = "camelCase")]
 pub struct StreamStatusWire {
     pub state: String,
+    /// Id of the `start_stream` call this transition belongs to.
+    pub session: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -307,6 +310,7 @@ pub struct StreamInfoWire {
     pub fps: u16,
     pub audio: bool,
     pub running: bool,
+    pub receiving: bool,
 }
 
 impl From<StreamInfoCore> for StreamInfoWire {
@@ -317,20 +321,34 @@ impl From<StreamInfoCore> for StreamInfoWire {
             fps: info.fps,
             audio: info.audio,
             running: info.running,
+            receiving: info.receiving,
         }
     }
 }
 
-fn encode_frame(kind: &str, pts_ms: u64, fps: u16, data: &[u8]) -> StreamFrameWire {
+fn encode_frame(
+    kind: &str,
+    pts_ms: u64,
+    fps: u16,
+    keyframe: bool,
+    session: u64,
+    data: &[u8],
+) -> StreamFrameWire {
     StreamFrameWire {
         kind: kind.to_string(),
         pts_ms,
         fps,
+        keyframe,
+        session,
         data_b64: base64::engine::general_purpose::STANDARD.encode(data),
     }
 }
 
 /// Start a live stream, replacing any session that is already running.
+///
+/// `session` is chosen by the caller so it can tag and later stop exactly its
+/// own stream; see [`stop_stream`].
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn start_stream(
     app: AppHandle,
@@ -340,19 +358,22 @@ pub async fn start_stream(
     handle: u32,
     stream: u8,
     audio: bool,
+    session: u64,
 ) -> Result<(), XvvError> {
     let ip: std::net::IpAddr = ip
         .parse()
         .map_err(|_| XvvError::Network(format!("invalid ip: {ip}")))?;
 
     // Stop the previous session first; dropping the handle signals its task.
+    // A late `stopped` from it is dropped by the UI because it carries the
+    // older session id.
     {
         let mut guard = state
             .stream
             .lock()
             .map_err(|_| XvvError::Config("state poisoned".into()))?;
         if let Some(previous) = guard.take() {
-            previous.stop();
+            previous.handle.stop();
         }
     }
 
@@ -363,6 +384,7 @@ pub async fn start_stream(
                 "stream://status",
                 StreamStatusWire {
                     state: "started".into(),
+                    session,
                     message: None,
                     width: Some(info.width),
                     height: Some(info.height),
@@ -372,13 +394,20 @@ pub async fn start_stream(
         StreamEvent::Video(chunk) => {
             let _ = sink_app.emit(
                 "stream://video",
-                encode_frame("video", chunk.pts_ms, chunk.fps, &chunk.data),
+                encode_frame(
+                    "video",
+                    chunk.pts_ms,
+                    chunk.fps,
+                    chunk.keyframe,
+                    session,
+                    &chunk.data,
+                ),
             );
         }
         StreamEvent::Audio(chunk) => {
             let _ = sink_app.emit(
                 "stream://audio",
-                encode_frame("audio", chunk.pts_ms, 0, &chunk.data),
+                encode_frame("audio", chunk.pts_ms, 0, false, session, &chunk.data),
             );
         }
         StreamEvent::Stopped => {
@@ -386,6 +415,7 @@ pub async fn start_stream(
                 "stream://status",
                 StreamStatusWire {
                     state: "stopped".into(),
+                    session,
                     message: None,
                     width: None,
                     height: None,
@@ -397,6 +427,7 @@ pub async fn start_stream(
                 "stream://status",
                 StreamStatusWire {
                     state: "error".into(),
+                    session,
                     message: Some(message),
                     width: None,
                     height: None,
@@ -418,19 +449,28 @@ pub async fn start_stream(
         .stream
         .lock()
         .map_err(|_| XvvError::Config("state poisoned".into()))?;
-    *guard = Some(handle);
+    *guard = Some(ActiveStream { session, handle });
     Ok(())
 }
 
-/// Stop the current stream, if any.
+/// Stop the stream owned by `session`, if it is still the current one.
+///
+/// Passing the caller's own id makes this safe against races: a stale cleanup
+/// cannot tear down a stream that replaced it. Omit `session` to stop whatever
+/// is running (used on app exit).
 #[tauri::command]
-pub fn stop_stream(state: State<'_, AppState>) -> Result<(), XvvError> {
+pub fn stop_stream(state: State<'_, AppState>, session: Option<u64>) -> Result<(), XvvError> {
     let mut guard = state
         .stream
         .lock()
         .map_err(|_| XvvError::Config("state poisoned".into()))?;
-    if let Some(handle) = guard.take() {
-        handle.stop();
+    let owned = match (guard.as_ref(), session) {
+        (Some(active), Some(id)) => active.session == id,
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    if owned && let Some(active) = guard.take() {
+        active.handle.stop();
     }
     Ok(())
 }
@@ -442,5 +482,5 @@ pub fn stream_status(state: State<'_, AppState>) -> Result<Option<StreamInfoWire
         .stream
         .lock()
         .map_err(|_| XvvError::Config("state poisoned".into()))?;
-    Ok(guard.as_ref().map(|handle| handle.info().into()))
+    Ok(guard.as_ref().map(|active| active.handle.info().into()))
 }

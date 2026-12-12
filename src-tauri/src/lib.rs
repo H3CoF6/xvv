@@ -52,9 +52,9 @@ pub fn run() {
                     handle.stop();
                 }
                 if let Ok(mut guard) = state.stream.lock()
-                    && let Some(handle) = guard.take()
+                    && let Some(active) = guard.take()
                 {
-                    handle.stop();
+                    active.handle.stop();
                 }
             }
         });

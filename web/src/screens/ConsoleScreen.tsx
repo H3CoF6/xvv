@@ -22,16 +22,22 @@ import {
 import { useEffect, useRef, useState } from "react";
 import {
   api,
+  isTauri,
   onStreamAudio,
   onStreamStatus,
   onStreamVideo,
   type DeviceInfo,
   type LoginSession,
 } from "../lib/bridge";
+import { LiveDecoder, decoderSupported } from "../lib/decoder";
 import { useToast } from "../lib/toast";
 import { IconButton } from "../components/ui";
 
-type StreamState = "idle" | "connecting" | "live" | "stopped" | "error";
+type StreamState = "idle" | "connecting" | "live" | "stopped" | "error" | "no-decoder";
+
+/** Monotonic stream session ids, allocated before the backend call is sent. */
+let sessionSeq = 0;
+const nextStreamId = () => ++sessionSeq;
 
 function DPad({ onMove }: { onMove: (dir: string) => void }) {
   const button = (dir: string, Icon: typeof ArrowUp, position: string, label: string) => (
@@ -80,6 +86,8 @@ export function ConsoleScreen({
   const [stats, setStats] = useState({ fps: 0, frames: 0, audio: 0 });
   const videoFrames = useRef(0);
   const audioFrames = useRef(0);
+  // Set by the subscribe effect so the UI can report what the decoder drew.
+  const decodedFrames = useRef(0);
   const toast = useToast();
 
   useEffect(() => {
@@ -96,20 +104,44 @@ export function ConsoleScreen({
     return () => window.clearInterval(id);
   }, [recording]);
 
-  // Subscribe to stream events once. Frames only bump refs; a 1 s timer folds
-  // them into display state so the component does not re-render per frame.
+  // Stream events are only accepted from the session this screen owns, so a
+  // superseded task (React StrictMode double-mount, device switch) can never
+  // flip the UI to "stopped" after the replacement has already started.
+  const activeSession = useRef(0);
+
+  // Subscribe once per mount; frames land in the WebCodecs decoder and a 1 s
+  // timer folds counters into display state (no re-render per frame).
   useEffect(() => {
-    const offVideo = onStreamVideo(() => {
+    const canvas = canvasRef.current;
+    const decoder = canvas ? new LiveDecoder(canvas, { onError: () => {
+      // A corrupt frame resets the decoder; the next keyframe recovers, so the
+      // user only sees a short freeze, not an error toast.
+    } }) : null;
+    if (decoder) {
+      decodedFrames.current = 0;
+      decoder.onSize = (w, h) => setStreamSize({ width: w, height: h });
+    }
+
+    const offVideo = onStreamVideo((f) => {
+      if (f.session !== activeSession.current) return;
       videoFrames.current += 1;
+      decoder?.push(f.data, f.keyframe);
+      // What the decoder actually drew, as opposed to what arrived.
+      if (decoder) decodedFrames.current = decoder.frames;
     });
-    const offAudio = onStreamAudio(() => {
+    const offAudio = onStreamAudio((a) => {
+      if (a.session !== activeSession.current) return;
       audioFrames.current += 1;
     });
     const offStatus = onStreamStatus((s) => {
+      if (s.session !== activeSession.current) return;
       if (s.state === "started") {
-        setStreamState("live");
-        if (s.width && s.height) setStreamSize({ width: s.width, height: s.height });
+        if (s.width && s.height) {
+          setStreamSize({ width: s.width, height: s.height });
+          decoder?.setHintSize(s.width, s.height);
+        }
       } else if (s.state === "stopped") {
+        decoder?.reset();
         setStreamState("stopped");
       } else if (s.state === "error") {
         setStreamState("error");
@@ -120,6 +152,7 @@ export function ConsoleScreen({
       offVideo();
       offAudio();
       offStatus();
+      decoder?.close();
     };
   }, [toast]);
 
@@ -127,56 +160,76 @@ export function ConsoleScreen({
     let last = videoFrames.current;
     const id = window.setInterval(() => {
       const total = videoFrames.current;
-      setStats({ fps: total - last, frames: total, audio: audioFrames.current });
+      setStats({ fps: total - last, frames: decodedFrames.current, audio: audioFrames.current });
       last = total;
     }, 1000);
     return () => window.clearInterval(id);
   }, []);
 
-  // Start on mount (or when the session changes), stop on unmount.
+  // Start on mount (or when the login session changes), stop on unmount.
+  //
+  // The id is allocated here, before the command is sent, so events that beat
+  // the command's own reply are already accepted. Cleanup passes it back:
+  // a superseded component can only stop its own stream, never the one that
+  // replaced it (React StrictMode mounts effects twice in development).
   const sid = session?.sid;
   useEffect(() => {
     if (!sid) {
       setStreamState("idle");
       return;
     }
-    let cancelled = false;
+    const id = nextStreamId();
+    activeSession.current = id;
     videoFrames.current = 0;
     audioFrames.current = 0;
+    decodedFrames.current = 0;
     setStats({ fps: 0, frames: 0, audio: 0 });
-    setStreamState("connecting");
+    // The browser mock produces no media events, so it never gets past
+    // "connecting" unless the snapshot says a stream is running; keep the
+    // decoder check for real Tauri builds.
+    setStreamState(decoderSupported() || !isTauri ? "connecting" : "no-decoder");
+
     api
-      .startStream(device.ip, device.devId, sid, 0, true)
+      .startStream(device.ip, device.devId, sid, 0, true, id)
       .then(() => {
-        // StrictMode / fast navigation can unmount before the command lands.
-        if (cancelled) {
-          api.stopStream().catch(() => {});
-          return;
-        }
-        // The status event carries the resolution on real hardware; the mock
-        // never emits events, so fall back to the status snapshot.
+        // The status event carries the resolution on real hardware; in the
+        // browser mock there are no events, so fall back to the snapshot.
         api
           .streamStatus()
           .then((info) => {
-            if (cancelled || !info?.running || !info.width) return;
-            setStreamState("live");
+            if (activeSession.current !== id || !info?.running) return;
+            if (!info.width) return;
+            if (!isTauri) {
+              setStreamState("live");
+            } else if (info.receiving) {
+              // Only claim "live" once frames flow; the status event also
+              // flips this as soon as a keyframe arrives.
+              setStreamState("live");
+            }
             setStreamSize({ width: info.width, height: info.height });
           })
           .catch(() => {});
       })
       .catch((e) => {
-        if (cancelled) return;
+        if (activeSession.current !== id) return;
         setStreamState("error");
         toast.push("视频流启动失败", {
           description: e instanceof Error ? e.message : String(e),
           tone: "error",
         });
       });
+
     return () => {
-      cancelled = true;
-      api.stopStream().catch(() => {});
+      if (activeSession.current === id) activeSession.current = 0;
+      api.stopStream(id).catch(() => {});
     };
   }, [device.ip, device.devId, sid, toast]);
+
+  // Flip to "live" the moment the decoder draws its first frame. Keyed off
+  // `stats.frames` (updated once a second) so this runs rarely.
+  useEffect(() => {
+    if (stats.frames > 0) setStreamState((s) => (s === "live" ? s : "live"));
+  }, [stats.frames]);
 
   const time = now.toLocaleTimeString("zh-CN", { hour12: false });
 
@@ -251,9 +304,9 @@ export function ConsoleScreen({
           </div>
           <div className="grain absolute inset-0 opacity-[0.15]" />
 
-          {/* Frame sink: decoding lands in a later phase, so the canvas only
-              occupies the stage and receives frames once a decoder is wired. */}
-          <canvas ref={canvasRef} className="absolute inset-0 size-full" />
+          {/* The canvas is sized to the decoded frame and drawn by the
+              WebCodecs sink; the backdrop stays visible until the first frame. */}
+          <canvas ref={canvasRef} className="absolute inset-0 size-full object-contain" />
 
           {streamState !== "live" && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-4">
@@ -269,18 +322,22 @@ export function ConsoleScreen({
                 <p className="text-[13px] font-medium text-white/85">
                   {streamState === "connecting"
                     ? "正在建立视频通道"
-                    : streamState === "error"
-                      ? "视频流已中断"
-                      : streamState === "stopped"
-                        ? "视频流已停止"
-                        : "等待视频流"}
+                    : streamState === "no-decoder"
+                      ? "当前环境不支持视频解码"
+                      : streamState === "error"
+                        ? "视频流已中断"
+                        : streamState === "stopped"
+                          ? "视频流已停止"
+                          : "等待视频流"}
                 </p>
                 <p className="mt-1 text-[11px] text-white/40">
                   {streamState === "connecting"
-                    ? "正在等待设备返回画面参数"
-                    : streamState === "error"
-                      ? "请检查设备连接后重新进入"
-                      : "视频通道后端接入后，实时画面会显示在这里"}
+                    ? "正在等待设备返回关键帧"
+                    : streamState === "no-decoder"
+                      ? "需要支持 WebCodecs 的 WebKitGTK 2.46+"
+                      : streamState === "error"
+                        ? "请检查设备连接后重新进入"
+                        : "视频通道后端接入后，实时画面会显示在这里"}
                 </p>
               </div>
             </div>
@@ -314,7 +371,7 @@ export function ConsoleScreen({
             <div className="pointer-events-none absolute bottom-4 right-4 flex items-center gap-2 rounded-lg border border-white/10 bg-black/40 px-2.5 py-1 text-[10px] tabular-nums text-white/60 backdrop-blur">
               <span>{stats.fps} fps</span>
               <span className="text-white/25">·</span>
-              <span>已接收 {stats.frames} 帧</span>
+              <span>已解码 {stats.frames} 帧</span>
               {stats.audio > 0 && (
                 <>
                   <span className="text-white/25">·</span>

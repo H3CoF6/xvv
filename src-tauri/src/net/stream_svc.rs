@@ -56,12 +56,16 @@ pub struct StreamInfo {
     pub fps: u16,
     pub audio: bool,
     pub running: bool,
+    /// True once a keyframe has arrived, i.e. the picture can be decoded.
+    pub receiving: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct VideoChunk {
     pub pts_ms: u64,
     pub fps: u16,
+    /// True for an IDR frame carrying parameter sets; a decoder must start here.
+    pub keyframe: bool,
     /// Annex-B NAL data, already AES-decrypted.
     pub data: Vec<u8>,
 }
@@ -129,6 +133,7 @@ pub fn spawn(config: StreamConfig, sink: FrameSink) -> Result<StreamHandle, XvvE
         fps: 0,
         audio: config.audio,
         running: true,
+        receiving: false,
     }));
 
     let task_info = Arc::clone(&info);
@@ -181,6 +186,7 @@ async fn run_session(
         fps: 0,
         audio: config.audio,
         running: true,
+        receiving: false,
     };
     *lock_info(info) = started.clone();
     sink(StreamEvent::Started(started));
@@ -208,12 +214,20 @@ async fn run_session(
                         for frame in demuxer.push(&buf[..n]) {
                             match frame.kind {
                                 FrameKind::Video => {
-                                    if frame.fps > 0 {
-                                        lock_info(info).fps = frame.fps;
+                                    let keyframe = frame.keyframe;
+                                    {
+                                        let mut guard = lock_info(info);
+                                        if frame.fps > 0 {
+                                            guard.fps = frame.fps;
+                                        }
+                                        if keyframe {
+                                            guard.receiving = true;
+                                        }
                                     }
                                     sink(StreamEvent::Video(VideoChunk {
                                         pts_ms: frame.pts_ms,
                                         fps: frame.fps,
+                                        keyframe: frame.keyframe,
                                         data: decrypt_video(&frame.data, &key),
                                     }));
                                 }

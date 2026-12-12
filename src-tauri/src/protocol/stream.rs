@@ -67,6 +67,9 @@ pub enum FrameKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
     pub kind: FrameKind,
+    /// True when the fragment marker says this is a keyframe (IDR + parameter
+    /// sets). Decoders need one before they can render delta frames.
+    pub keyframe: bool,
     /// Presentation timestamp in milliseconds.
     pub pts_ms: u64,
     pub fps: u16,
@@ -248,6 +251,7 @@ fn parse_frame(buf: &[u8], marker: u8) -> Option<Frame> {
     };
     Some(Frame {
         kind,
+        keyframe: marker == MARKER_KEYFRAME,
         pts_ms,
         fps,
         data: buf[FRAME_HEADER_LEN..].to_vec(),
@@ -510,6 +514,19 @@ mod tests {
         stream = fragment_with_marker(MARKER_AUDIO, 1, 0, &frame);
         let mut demux = StreamDemuxer::new();
         assert_eq!(demux.push(&stream)[0].kind, FrameKind::Audio);
+    }
+
+    #[test]
+    fn keyframe_flag_follows_marker() {
+        let frame = frame_bytes(TYPE_VIDEO_KEYFRAME, 0, 25, &[7u8; 64]);
+        let key = fragment_with_marker(MARKER_KEYFRAME, 1, 0, &frame);
+        let mut demux = StreamDemuxer::new();
+        assert!(demux.push(&key)[0].keyframe);
+
+        let frame = frame_bytes(TYPE_VIDEO_PFRAME, 0, 25, &[7u8; 64]);
+        let delta = fragment_with_marker(MARKER_PFRAME, 1, 0, &frame);
+        let mut demux = StreamDemuxer::new();
+        assert!(!demux.push(&delta)[0].keyframe);
     }
 
     #[test]
