@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>xvv backend</title>
+  </head>
+  <body>
+    <h1>xvv backend</h1>
+    <p>Frontend is intentionally a placeholder. Events are logged to the console.</p>
+    <script>
+      // Minimal smoke hook: if the Tauri global is injected, log discovery events.
+      if (window.__TAURI__ && window.__TAURI__.event) {
+        window.__TAURI__.event.listen('discovery://changed', (e) => {
+          console.log('discovery://changed', e.payload);
+        });
+        window.__TAURI__.event.listen('discovery://error', (e) => {
+          console.error('discovery://error', e.payload);
+        });
+      }
+    </script>
+  </body>
+</html>

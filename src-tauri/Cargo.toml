@@ -1,0 +1,37 @@
+[package]
+name = "xvv"
+version = "0.1.0"
+edition = "2024"
+description = "V380 / Macrovideo LAN discovery and control toolkit"
+authors = []
+
+[lib]
+name = "xvv_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.6.3", features = [] }
+
+[dependencies]
+tauri = { version = "2.11.5", features = [] }
+tauri-plugin-store = "2.4.5"
+tokio = { version = "1.52", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.151"
+aes = "0.8.4"
+cipher = { version = "0.4.4", features = ["alloc", "block-padding"] }
+md-5 = "0.10.6"
+base64 = "0.22"
+rand = "0.8.5"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+if-addrs = "0.16.0"
+socket2 = { version = "0.6", features = [] }
+thiserror = "2.0"
+hex = "0.4"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[[bin]]
+name = "xvv-cli"
+path = "src/bin/xvv-cli.rs"
