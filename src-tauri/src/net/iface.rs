@@ -33,10 +33,7 @@ pub fn is_lan_ipv4(ip: Ipv4Addr) -> bool {
     }
     // 100.64.0.0/10  (CGNAT, Tailscale)
     let octets = ip.octets();
-    if octets[0] == 100 && (64..=127).contains(&octets[1]) {
-        return false;
-    }
-    true
+    !(octets[0] == 100 && (64..=127).contains(&octets[1]))
 }
 
 /// Compute the directed broadcast address for an interface.
