@@ -15,6 +15,7 @@ export function LockScreen({
 }) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showSkeleton, setShowSkeleton] = useState(false);
   const [shake, setShake] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -22,8 +23,9 @@ export function LockScreen({
   const toast = useToast();
 
   async function submit() {
-    if (!password || busy) return;
+    if (!password || busy || confirmReset) return;
     setBusy(true);
+    const timer = window.setTimeout(() => setShowSkeleton(true), 180);
     setError(null);
     try {
       const ok = await api.unlock(password);
@@ -38,6 +40,8 @@ export function LockScreen({
       setError(e instanceof Error ? e.message : String(e));
       setShake((s) => s + 1);
     } finally {
+      window.clearTimeout(timer);
+      setShowSkeleton(false);
       setBusy(false);
     }
   }
@@ -55,6 +59,29 @@ export function LockScreen({
       setResetting(false);
       setConfirmReset(false);
     }
+  }
+
+  if (showSkeleton) {
+    return (
+      <div className="flex h-full" role="status">
+        <div aria-hidden="true" className="flex w-[4.75rem] flex-col items-center gap-5 border-r border-line py-5">
+          <Logo size={38} />
+          <div className="size-9 rounded-xl bg-fg/5" />
+          <div className="size-9 rounded-xl bg-fg/5" />
+          <div className="mt-auto size-9 rounded-xl bg-fg/5" />
+        </div>
+        <div className="flex flex-1 flex-col gap-5 p-7">
+          <div aria-hidden="true" className="h-5 w-36 rounded-md bg-fg/10" />
+          <div className="unlock-placeholder relative grid flex-1 place-items-center overflow-hidden rounded-2xl border border-line bg-panel/60">
+            <span className="flex items-center gap-2 text-sm text-muted">
+              <Lock className="size-4 text-brand" />
+              正在验证密码并解锁…
+            </span>
+          </div>
+          <div aria-hidden="true" className="h-10 w-48 self-center rounded-xl bg-fg/5" />
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -91,6 +118,7 @@ export function LockScreen({
 
         <div className="rounded-[1.4rem] border border-line bg-panel/80 p-6 shadow-[var(--shadow-panel)] backdrop-blur-xl">
           <PasswordField
+            readOnly={busy}
             icon={<Lock className="size-4" />}
             value={password}
             onChange={setPassword}
@@ -107,6 +135,7 @@ export function LockScreen({
             {busy ? "正在解锁…" : "解锁"}
           </Button>
           <button
+            disabled={busy}
             onClick={() => setConfirmReset(true)}
             className="mt-4 flex w-full items-center justify-center gap-1.5 text-[11.5px] text-muted transition-colors hover:text-danger"
           >

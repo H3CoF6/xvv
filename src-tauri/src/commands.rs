@@ -8,7 +8,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_store::StoreExt;
 
-use crate::auth::{self, KEY_LEN};
+use crate::auth;
 use crate::credentials::{self, CredentialView, StoredCredential};
 use crate::error::XvvError;
 use crate::net::discover_svc::{self, DeviceSnapshot, DiscoveryConfig};
@@ -56,7 +56,7 @@ pub fn stop_discovery(state: State<'_, AppState>) -> Result<(), XvvError> {
 
 /// Snapshot of the current device table.
 #[tauri::command]
-pub fn list_devices(state: State<'_, AppState>) -> Result<Vec<DeviceSnapshot>, XvvError> {
+pub async fn list_devices(state: State<'_, AppState>) -> Result<Vec<DeviceSnapshot>, XvvError> {
     let guard = state
         .discovery
         .lock()
@@ -117,14 +117,23 @@ pub fn check_password_policy(password: String) -> PasswordPolicyCheck {
     }
 }
 
+async fn password_work<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, XvvError> + Send + 'static,
+) -> Result<T, XvvError> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| XvvError::Crypto(format!("password worker: {e}")))?
+}
+
 /// First-run setup: validate the policy, persist the hash, unlock the vault.
 #[tauri::command]
-pub fn setup_app_password(
+pub async fn setup_app_password(
     app: AppHandle,
     state: State<'_, AppState>,
     password: String,
     confirm: String,
 ) -> Result<(), XvvError> {
+    let _operation = state.auth_operation.lock().await;
     if auth::load_record(&app)?.is_some() {
         return Err(XvvError::Config("password already configured".into()));
     }
@@ -138,8 +147,12 @@ pub fn setup_app_password(
             violations.join(",")
         )));
     }
-    let record = auth::create_record(&password)?;
-    let key = auth::derive_key(&record, &password)?;
+    let (record, key) = password_work(move || {
+        let record = auth::create_record(&password)?;
+        let key = auth::derive_key(&record, &password)?;
+        Ok((record, key))
+    })
+    .await?;
     auth::write_record(&app, &record)?;
     *state
         .vault_key
@@ -150,18 +163,25 @@ pub fn setup_app_password(
 
 /// Verify the app password. On success the vault key stays in memory.
 #[tauri::command]
-pub fn unlock(
+pub async fn unlock(
     app: AppHandle,
     state: State<'_, AppState>,
     password: String,
 ) -> Result<bool, XvvError> {
+    let _operation = state.auth_operation.lock().await;
     let Some(record) = auth::load_record(&app)? else {
         return Err(XvvError::Config("no password configured".into()));
     };
-    if !auth::verify_record(&record, &password) {
+    let key = password_work(move || {
+        if !auth::verify_record(&record, &password) {
+            return Ok(None);
+        }
+        auth::derive_key(&record, &password).map(Some)
+    })
+    .await?;
+    let Some(key) = key else {
         return Ok(false);
-    }
-    let key = auth::derive_key(&record, &password)?;
+    };
     *state
         .vault_key
         .lock()
@@ -171,7 +191,8 @@ pub fn unlock(
 
 /// Drop the vault key. Credentials stay on disk but cannot be read.
 #[tauri::command]
-pub fn lock_app(state: State<'_, AppState>) -> Result<(), XvvError> {
+pub async fn lock_app(state: State<'_, AppState>) -> Result<(), XvvError> {
+    let _operation = state.auth_operation.lock().await;
     *state
         .vault_key
         .lock()
@@ -181,19 +202,17 @@ pub fn lock_app(state: State<'_, AppState>) -> Result<(), XvvError> {
 
 /// Change the app password and re-encrypt stored camera credentials.
 #[tauri::command]
-pub fn change_app_password(
+pub async fn change_app_password(
     app: AppHandle,
     state: State<'_, AppState>,
     current: String,
     password: String,
     confirm: String,
 ) -> Result<(), XvvError> {
+    let _operation = state.auth_operation.lock().await;
     let Some(record) = auth::load_record(&app)? else {
         return Err(XvvError::Config("no password configured".into()));
     };
-    if !auth::verify_record(&record, &current) {
-        return Err(XvvError::Config("current password is wrong".into()));
-    }
     if password != confirm {
         return Err(XvvError::Config("passwords do not match".into()));
     }
@@ -205,9 +224,16 @@ pub fn change_app_password(
         )));
     }
 
-    let old_key: [u8; KEY_LEN] = auth::derive_key(&record, &current)?;
-    let new_record = auth::create_record(&password)?;
-    let new_key = auth::derive_key(&new_record, &password)?;
+    let (old_key, new_record, new_key) = password_work(move || {
+        if !auth::verify_record(&record, &current) {
+            return Err(XvvError::Config("current password is wrong".into()));
+        }
+        let old_key = auth::derive_key(&record, &current)?;
+        let new_record = auth::create_record(&password)?;
+        let new_key = auth::derive_key(&new_record, &password)?;
+        Ok((old_key, new_record, new_key))
+    })
+    .await?;
 
     credentials::reencrypt_all(&app, &old_key, &new_key)?;
     auth::write_record(&app, &new_record)?;
@@ -220,7 +246,11 @@ pub fn change_app_password(
 
 /// Danger zone: delete every stored setting and credential.
 #[tauri::command]
-pub fn reset_app_configuration(app: AppHandle, state: State<'_, AppState>) -> Result<(), XvvError> {
+pub async fn reset_app_configuration(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), XvvError> {
+    let _operation = state.auth_operation.lock().await;
     *state
         .vault_key
         .lock()
@@ -556,7 +586,6 @@ pub fn set_night_vision(
     send_control(&state, frame)
 }
 
-
 /// Snapshot of the talk session, if one was started.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -611,7 +640,8 @@ pub async fn start_talk(
     *state
         .talk
         .lock()
-        .map_err(|_| XvvError::Config("state poisoned".into()))? = Some(ActiveTalk { handle: talk });
+        .map_err(|_| XvvError::Config("state poisoned".into()))? =
+        Some(ActiveTalk { handle: talk });
     Ok(info)
 }
 
@@ -643,7 +673,10 @@ fn stop_talk_session(state: &State<'_, AppState>) -> Result<(), XvvError> {
     Ok(())
 }
 
-fn send_control(state: &State<'_, AppState>, frame: [u8; control::CONTROL_LEN]) -> Result<bool, XvvError> {
+fn send_control(
+    state: &State<'_, AppState>,
+    frame: [u8; control::CONTROL_LEN],
+) -> Result<bool, XvvError> {
     let guard = state
         .stream
         .lock()

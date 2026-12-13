@@ -113,6 +113,7 @@ export const TextField = forwardRef<
 });
 
 export function PasswordField({
+  readOnly,
   value,
   onChange,
   placeholder,
@@ -129,10 +130,12 @@ export function PasswordField({
   icon?: ReactNode;
   /** Called when Enter is pressed in the field; mirrors the submit button. */
   onEnter?: () => void;
+  readOnly?: boolean;
 }) {
   const [show, setShow] = useState(false);
   return (
     <TextField
+      readOnly={readOnly}
       icon={icon}
       invalid={invalid}
       autoFocus={autoFocus}

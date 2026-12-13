@@ -32,6 +32,8 @@ pub struct ActiveTalk {
 
 #[derive(Default)]
 pub struct AppState {
+    /// Serialize password changes and unlocks with lock/reset across worker awaits.
+    pub auth_operation: tokio::sync::Mutex<()>,
     pub discovery: Mutex<Option<DiscoveryHandle>>,
     pub stream: Mutex<Option<ActiveStream>>,
     pub talk: Mutex<Option<ActiveTalk>>,

@@ -69,6 +69,7 @@ export function SetupScreen({ onDone }: { onDone: () => void }) {
 
           <label className="mb-2 block text-xs font-medium text-muted">应用密码</label>
           <PasswordField
+            readOnly={busy}
             icon={<KeyRound className="size-4" />}
             value={password}
             onChange={setPassword}
@@ -118,6 +119,7 @@ export function SetupScreen({ onDone }: { onDone: () => void }) {
 
           <label className="mb-2 mt-5 block text-xs font-medium text-muted">确认密码</label>
           <PasswordField
+            readOnly={busy}
             icon={<KeyRound className="size-4" />}
             value={confirm}
             onChange={setConfirm}
@@ -131,7 +133,7 @@ export function SetupScreen({ onDone }: { onDone: () => void }) {
 
           <Button size="lg" className="w-full" disabled={!canSubmit} onClick={submit}>
             {busy ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
-            {busy ? "正在保存…" : "开始使用"}
+            {busy ? "正在生成加密密钥…" : "开始使用"}
           </Button>
         </div>
 

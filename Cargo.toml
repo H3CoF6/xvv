@@ -1,3 +1,10 @@
 [workspace]
 members = ["src-tauri"]
 resolver = "3"
+
+# Keep the password hashing hot loops optimized in desktop dev builds.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package."sha2:0.10.9"]
+opt-level = 3
