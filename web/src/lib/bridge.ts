@@ -55,7 +55,7 @@ export type StreamInfo = {
 export type VideoFrame = { ptsMs: number; fps: number; keyframe: boolean; session: number; data: Uint8Array };
 /** Decoded camera audio: 16-bit little-endian mono PCM at `sampleRate`. */
 export type AudioChunk = { ptsMs: number; session: number; sampleRate: number; data: Uint8Array };
-export type TalkInfo = { running: boolean; linked: boolean; blocksSent: number };
+export type TalkInfo = { running: boolean; linked: boolean; blocksSent: number; error?: string | null };
 export type StreamStatus = {
   state: "started" | "stopped" | "error";
   session: number;
@@ -253,6 +253,7 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
       return mock.stream as T;
     case "ptz_move":
     case "set_light":
+    case "set_sound":
     case "set_night_vision":
       return Boolean(mock.stream?.running) as T;
     case "start_discovery":
@@ -343,6 +344,8 @@ export const api = {
     call<void>("save_credential", { devId, username, password }),
   loadCredential: (devId: number) => call<Credential | null>("load_credential", { devId }),
   deleteCredential: (devId: number) => call<void>("delete_credential", { devId }),
+
+  setSound: (on: boolean) => call<boolean>("set_sound", { on }),
 
   /**
    * `session` is chosen by the caller and echoed on every stream event, so a

@@ -40,6 +40,7 @@ pub fn run() {
             commands::ptz_move,
             commands::set_light,
             commands::set_night_vision,
+            commands::set_sound,
             commands::start_talk,
             commands::talk_status,
             commands::stop_talk,

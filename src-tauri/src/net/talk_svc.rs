@@ -68,6 +68,7 @@ pub struct TalkInfo {
     pub linked: bool,
     /// Blocks handed to the camera since the session started.
     pub blocks_sent: u64,
+    pub error: Option<String>,
 }
 
 /// Cheap handle to the running talk task.
@@ -115,6 +116,7 @@ pub fn spawn(config: TalkConfig, mic: MicCapture) -> Result<TalkHandle, XvvError
         running: true,
         linked: false,
         blocks_sent: 0,
+        error: None,
     }));
 
     let task_info = Arc::clone(&info);
@@ -124,6 +126,7 @@ pub fn spawn(config: TalkConfig, mic: MicCapture) -> Result<TalkHandle, XvvError
             let mut guard = lock_info(&task_info);
             guard.running = false;
             guard.linked = false;
+            guard.error = outcome.as_ref().err().map(ToString::to_string);
         }
         if let Err(e) = outcome {
             eprintln!("talk session ended: {e}");
@@ -177,6 +180,15 @@ async fn run(
     mic: MicCapture,
     mut stop_rx: oneshot::Receiver<()>,
 ) -> Result<(), XvvError> {
+    let socket = tokio::select! {
+        _ = &mut stop_rx => return Ok(()),
+        result = connect(&config) => result?,
+    };
+    lock_info(info).linked = true;
+    transmit(socket, config.handle, info, mic, stop_rx).await
+}
+
+async fn connect(config: &TalkConfig) -> Result<TcpStream, XvvError> {
     let addr = SocketAddr::new(config.ip, MAIN_PORT);
     let mut socket = timeout(CONNECT_TIMEOUT, TcpStream::connect(addr))
         .await
@@ -210,11 +222,19 @@ async fn run(
             )));
         }
     }
-    lock_info(info).linked = true;
+    Ok(socket)
+}
 
-    let cipher = Aes128::new(GenericArray::from_slice(&derive_stream_key(config.handle)));
+async fn transmit(
+    mut socket: TcpStream,
+    handle: u32,
+    info: &Mutex<TalkInfo>,
+    mic: MicCapture,
+    mut stop_rx: oneshot::Receiver<()>,
+) -> Result<(), XvvError> {
+    let cipher = Aes128::new(GenericArray::from_slice(&derive_stream_key(handle)));
     let mut pending: Vec<i16> = Vec::with_capacity(MAX_QUEUED_SAMPLES);
-    let mut counter: u32 = 0;
+    let mut counter: u32 = 1;
     let mut block_timer = tokio::time::interval(Duration::from_millis(BLOCK_MS));
     let mut alive_timer = tokio::time::interval(ALIVE_INTERVAL);
     // The first tick of each interval fires immediately; consume them so the
@@ -258,6 +278,9 @@ async fn run(
             }
 
             _ = block_timer.tick() => {
+                if !mic.is_running() {
+                    return Err(XvvError::Config("麦克风采集中断".into()));
+                }
                 // Pull whatever the driver captured in the last tick. Doing this
                 // on the same cadence that paces the socket keeps capture and
                 // transmission locked together, and avoids the gaps a separate

@@ -78,22 +78,10 @@ pub fn start() -> Result<MicCapture, XvvError> {
         .default_input_device()
         .ok_or_else(|| XvvError::Config("no microphone found".into()))?;
 
-    // Prefer a 16 kHz stereo config when the device offers one: it is the
-    // closest common rate to 8 kHz and keeps the resampler cheap, but any
-    // config works because we convert afterwards.
-    let supported = device
-        .supported_input_configs()
-        .map_err(|e| XvvError::Config(format!("cannot query microphone formats: {e}")))?
-        .collect::<Vec<_>>();
-    if supported.is_empty() {
-        return Err(XvvError::Config("microphone has no input formats".into()));
-    }
-    let config = supported
-        .iter()
-        .find(|c| c.sample_format() == cpal::SampleFormat::F32)
-        .copied()
-        .unwrap_or(supported[0])
-        .with_max_sample_rate();
+    // A device's advertised maximum can be far above its native voice rate.
+    let config = device
+        .default_input_config()
+        .map_err(|e| XvvError::Config(format!("cannot query microphone format: {e}")))?;
 
     let sample_rate = config.sample_rate();
     let channels = config.channels() as usize;

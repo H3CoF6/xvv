@@ -586,23 +586,9 @@ pub fn set_night_vision(
     send_control(&state, frame)
 }
 
-/// Snapshot of the talk session, if one was started.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TalkInfoWire {
-    pub running: bool,
-    pub linked: bool,
-    pub blocks_sent: u64,
-}
-
-impl From<TalkInfoCore> for TalkInfoWire {
-    fn from(info: TalkInfoCore) -> Self {
-        TalkInfoWire {
-            running: info.running,
-            linked: info.linked,
-            blocks_sent: info.blocks_sent,
-        }
-    }
+#[tauri::command]
+pub fn set_sound(state: State<'_, AppState>, on: bool) -> Result<bool, XvvError> {
+    send_control(&state, control::build_sound(0, on))
 }
 
 /// Start a talk (speaker) session and begin capturing the microphone.
@@ -618,7 +604,7 @@ pub async fn start_talk(
     ip: String,
     dev_id: u32,
     handle: u32,
-) -> Result<TalkInfoWire, XvvError> {
+) -> Result<TalkInfoCore, XvvError> {
     stop_talk_session(&state)?;
 
     let address = ip
@@ -636,7 +622,7 @@ pub async fn start_talk(
         mic,
     )?;
 
-    let info = talk.info().into();
+    let info = talk.info();
     *state
         .talk
         .lock()
@@ -647,12 +633,12 @@ pub async fn start_talk(
 
 /// Snapshot of the talk session.
 #[tauri::command]
-pub fn talk_status(state: State<'_, AppState>) -> Result<Option<TalkInfoWire>, XvvError> {
+pub fn talk_status(state: State<'_, AppState>) -> Result<Option<TalkInfoCore>, XvvError> {
     let guard = state
         .talk
         .lock()
         .map_err(|_| XvvError::Config("state poisoned".into()))?;
-    Ok(guard.as_ref().map(|active| active.handle.info().into()))
+    Ok(guard.as_ref().map(|active| active.handle.info()))
 }
 
 /// Stop talking: flush the last block, release the microphone, close the

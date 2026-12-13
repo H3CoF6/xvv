@@ -83,13 +83,9 @@
 //! [6]     u8  = audio type           22 = ADPCM (21 = raw PCM, the library
 //!                                    transcodes that to ADPCM itself)
 //! [7]     u8  = reserved             0
-//! [8]     u8  = reserved             0
-//! [9:10]  u8  = payload length       256, which does not fit a u8; the
-//!                                    vendor writes it to this byte
-//!                                    regardless, so a full block reads 0
-//! [10:12] u16 = reserved             0
-//! [12:14] u16 = reserved             0
-//! [14:16] u16 = frame counter        free-running, +1 per block
+//! [8:14]  reserved, zero
+//! [14]    0x01 for a 256-byte ADPCM block
+//! [15]    sequence starting at 1
 //! [16:272]        AES-128-ECB(block)
 //! ```
 //! The block layout and the cipher are described in [`crate::protocol::adpcm`]
@@ -269,8 +265,7 @@ pub fn build_speak_alive() -> [u8; CONTROL_LEN] {
 
 /// Build a cmd 180 talk frame around an already-encrypted ADPCM block.
 ///
-/// `counter` is the free-running block counter; the vendor only ever looks at
-/// the low byte, so wrapping is harmless.
+/// The sequence advances in byte 15, independently of byte 14.
 pub fn build_speak_audio(encrypted_block: &[u8; crate::protocol::adpcm::BLOCK_LEN], counter: u32) -> [u8; SPEAK_FRAME_LEN] {
     let mut buf = [0u8; SPEAK_FRAME_LEN];
     buf[0..4].copy_from_slice(&SPEAK_AUDIO_CMD.to_le_bytes());
@@ -278,11 +273,8 @@ pub fn build_speak_audio(encrypted_block: &[u8; crate::protocol::adpcm::BLOCK_LE
     buf[5] = 0;
     buf[6] = SPEAK_TYPE_ADPCM;
     buf[7] = 0;
-    // The vendor stores the length in the low byte of a u16, so a 256-byte
-    // block leaves both bytes zero. It is derived from the length field of the
-    // capture, not guessed: 0x0101 at [12:16] is the frame counter.
-    buf[9] = crate::protocol::adpcm::BLOCK_LEN as u8;
-    buf[14..16].copy_from_slice(&(counter as u16).to_le_bytes());
+    buf[14] = 1;
+    buf[15] = counter as u8;
     buf[CONTROL_LEN..].copy_from_slice(encrypted_block);
     buf
 }
@@ -433,26 +425,11 @@ mod tests {
     #[test]
     fn speak_audio_frame_layout_matches_the_capture() {
         let block = [0xABu8; crate::protocol::adpcm::BLOCK_LEN];
-        let frame = build_speak_audio(&block, 0x0000_0101);
-        assert_eq!(frame.len(), 272);
-        assert_eq!(u32::from_le_bytes(frame[0..4].try_into().unwrap()), 180);
-        assert_eq!(frame[4], 1);
-        assert_eq!(frame[5], 0);
-        assert_eq!(frame[6], 22);
-        assert_eq!(frame[7], 0);
-        // A 256-byte payload truncates to 0 in the single length byte, which
-        // is exactly what the vendor writes.
-        assert_eq!(&frame[8..12], &[0, 0, 0, 0]);
-        assert_eq!(&frame[12..14], &[0, 0]);
-        assert_eq!(u16::from_le_bytes(frame[14..16].try_into().unwrap()), 0x0101);
-        assert_eq!(&frame[16..], &block[..]);
-
-        // Cross-check against the first captured frame header.
-        let captured = [
-            0xB4, 0x00, 0x00, 0x00, 0x01, 0x00, 0x16, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x01, 0x01,
-        ];
-        let ours = build_speak_audio(&[0u8; crate::protocol::adpcm::BLOCK_LEN], 0x0101);
-        assert_eq!(&ours[..16], &captured);
+        for seq in 1..=28 {
+            let frame = build_speak_audio(&block, seq);
+            assert_eq!(&frame[..16], &[180, 0, 0, 0, 1, 0, 22, 0, 0, 0, 0, 0, 0, 0, 1, seq as u8]);
+            assert_eq!(&frame[16..], &block);
+        }
+        assert_eq!(&build_speak_audio(&block, 256)[14..16], &[1, 0]);
     }
 }

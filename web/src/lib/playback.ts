@@ -33,15 +33,14 @@ export class PcmPlayer {
   }
 
   /** Start or stop playback. Call from a user gesture the first time. */
-  setActive(on: boolean) {
+  async setActive(on: boolean) {
     this.active = on;
     if (!on) {
-      if (this.ctx && this.ctx.state === "running") void this.ctx.suspend();
-      this.nextTime = 0;
+      this.close();
       return;
     }
     const ctx = this.ensureContext();
-    if (ctx.state !== "running") void ctx.resume();
+    if (ctx.state !== "running") await ctx.resume();
   }
 
   /** Queue one chunk of PCM (payload: 16-bit LE samples). */
@@ -56,7 +55,9 @@ export class PcmPlayer {
     const buffer = ctx.createBuffer(1, count, sampleRate);
     const channel = buffer.getChannelData(0);
     for (let i = 0; i < count; i++) {
-      channel[i] = view.getInt16(i * 2, true) / 32768;
+      // Boost quiet camera speech while keeping loud peaks within full scale.
+      const sample = view.getInt16(i * 2, true) / 32768;
+      channel[i] = (8 * sample) / (1 + 7 * Math.abs(sample));
     }
 
     const now = ctx.currentTime;

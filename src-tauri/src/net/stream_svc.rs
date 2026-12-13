@@ -25,6 +25,7 @@ use tokio::time::timeout;
 
 use crate::error::XvvError;
 use crate::protocol::adpcm;
+use crate::protocol::control::build_sound;
 use crate::protocol::login::{MAIN_PORT, derive_stream_key};
 use crate::protocol::play::{build_play_request, build_start_stream, parse_play_response};
 use crate::protocol::stream::{FrameKind, StreamDemuxer, decrypt_audio, decrypt_video};
@@ -227,6 +228,11 @@ async fn run_session(
         .await
         .map_err(|_| XvvError::Network("start stream write timed out".to_string()))??;
 
+    // Some firmware starts audio even when PLAY requested video only.
+    timeout(IO_TIMEOUT, socket.write_all(&build_sound(0, config.audio)))
+        .await
+        .map_err(|_| XvvError::Network("sound switch timed out".into()))??;
+
     // `handle` doubles as the stream AES key seed (see `derive_stream_key`).
     let key = derive_stream_key(config.handle);
     let mut demuxer = StreamDemuxer::new();
@@ -239,6 +245,11 @@ async fn run_session(
             Some(command) = control_rx.recv() => {
                 if let Err(e) = socket.write_all(&command.0).await {
                     return Err(XvvError::Network(format!("control write failed: {e}")));
+                }
+                if command.0 == build_sound(0, true) {
+                    lock_info(info).audio = true;
+                } else if command.0 == build_sound(0, false) {
+                    lock_info(info).audio = false;
                 }
             }
 

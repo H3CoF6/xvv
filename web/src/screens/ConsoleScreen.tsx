@@ -163,6 +163,8 @@ export function ConsoleScreen({
   const [talking, setTalking] = useState(false);
   const [talkReady, setTalkReady] = useState(false);
   const talkingRef = useRef(false);
+  const talkAttempt = useRef(0);
+  const soundOn = useRef(false);
   // Camera audio arrives as decoded PCM and is played through Web Audio.
   // It starts muted: a camera microphone in a private room should never open
   // on its own.
@@ -254,11 +256,22 @@ export function ConsoleScreen({
     };
   }, []);
 
-  function toggleMuted() {
-    const next = !muted;
-    setMuted(next);
-    // Called straight from the click so the audio context starts on a gesture.
-    playerRef.current?.setActive(!next);
+  async function toggleMuted() {
+    const on = !soundOn.current;
+    const session = activeSession.current;
+    soundOn.current = on;
+    setMuted(!on);
+    try {
+      await playerRef.current?.setActive(on);
+      if (session !== activeSession.current || soundOn.current !== on) return;
+      if (!(await api.setSound(on))) throw new Error("视频连接尚未建立");
+    } catch (e) {
+      if (session !== activeSession.current || soundOn.current !== on) return;
+      soundOn.current = false;
+      setMuted(true);
+      playerRef.current?.setActive(false);
+      toast.push("切换摄像头声音失败", { description: String(e), tone: "error" });
+    }
   }
 
   useEffect(() => {
@@ -295,7 +308,7 @@ export function ConsoleScreen({
     setStreamState(decoderSupported() || !isTauri ? "connecting" : "no-decoder");
 
     api
-      .startStream(device.ip, device.devId, sid, 0, true, id)
+      .startStream(device.ip, device.devId, sid, 0, false, id)
       .then(() => {
         // The status event carries the resolution on real hardware; in the
         // browser mock there are no events, so fall back to the snapshot.
@@ -326,6 +339,9 @@ export function ConsoleScreen({
 
     return () => {
       if (activeSession.current === id) activeSession.current = 0;
+      soundOn.current = false;
+      playerRef.current?.setActive(false);
+      setMuted(true);
       api.stopStream(id).catch(() => {});
     };
   }, [device.ip, device.devId, sid, toast]);
@@ -335,25 +351,28 @@ export function ConsoleScreen({
   // microphone live, which nobody expects from a push-to-talk button.
   async function startTalking() {
     if (!sid || talkingRef.current) return;
+    const attempt = ++talkAttempt.current;
     talkingRef.current = true;
     setTalking(true);
     try {
-      const info = await api.startTalk(device.ip, device.devId, sid);
-      if (!talkingRef.current) {
-        // Released while the handshake was in flight.
-        api.stopTalk().catch(() => {});
+      let info = await api.startTalk(device.ip, device.devId, sid);
+      if (attempt !== talkAttempt.current) {
+        if (!talkingRef.current) void api.stopTalk().catch(() => {});
         return;
       }
-      setTalkReady(info.running && info.linked);
-      if (!info.linked) {
-        toast.push("喊话通道未建立", { description: "摄像头没有确认喊话握手", tone: "error" });
+      while (attempt === talkAttempt.current) {
+        if (!info.running) throw new Error(info.error || "喊话连接已关闭");
+        setTalkReady(info.linked);
+        await new Promise((resolve) => window.setTimeout(resolve, info.linked ? 500 : 100));
+        if (attempt !== talkAttempt.current) return;
+        const status = await api.talkStatus();
+        if (!status) throw new Error("喊话连接已关闭");
+        info = status;
       }
-      // Audio is captured and sent entirely inside the backend, so nothing
-      // else needs to run here while the button is held.
     } catch (e) {
-      talkingRef.current = false;
-      setTalking(false);
-      toast.push("无法开始喊话", {
+      if (attempt !== talkAttempt.current) return;
+      stopTalking();
+      toast.push("喊话中断", {
         description: e instanceof Error ? e.message : String(e),
         tone: "error",
       });
@@ -362,15 +381,16 @@ export function ConsoleScreen({
 
   function stopTalking() {
     if (!talkingRef.current) return;
+    talkAttempt.current++;
     talkingRef.current = false;
     setTalking(false);
     setTalkReady(false);
     api.stopTalk().catch(() => {});
   }
 
-  // Release the microphone and connection if the screen goes away mid-sentence.
   useEffect(() => {
     return () => {
+      talkAttempt.current++;
       talkingRef.current = false;
       api.stopTalk().catch(() => {});
     };
@@ -687,7 +707,7 @@ export function ConsoleScreen({
                 }}
                 onPointerUp={stopTalking}
                 onPointerCancel={stopTalking}
-                onPointerLeave={stopTalking}
+                onLostPointerCapture={stopTalking}
                 onContextMenu={(e) => e.preventDefault()}
                 disabled={!session}
                 aria-label="按住说话"
