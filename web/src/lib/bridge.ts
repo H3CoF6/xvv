@@ -321,6 +321,8 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 /** Device control modes shared by the light and night-vision commands. */
 export type LightMode = "on" | "off" | "auto";
 const LIGHT_ACTIONS: Record<LightMode, number> = { on: 1001, off: 1002, auto: 1003 };
+// cmd 197 encodes night vision with on/off swapped relative to the light.
+const NIGHT_ACTIONS: Record<LightMode, number> = { on: 1002, off: 1001, auto: 1003 };
 
 export const api = {
   appStatus: () => call<AppStatus>("app_status"),
@@ -401,8 +403,8 @@ export const api = {
    */
   setNightVision: (mode: LightMode, star?: LightMode) =>
     call<boolean>("set_night_vision", {
-      action: LIGHT_ACTIONS[mode],
-      star: star ? LIGHT_ACTIONS[star] : null,
+      action: NIGHT_ACTIONS[mode],
+      star: star ? NIGHT_ACTIONS[star] : null,
       save: true,
     }),
 };
