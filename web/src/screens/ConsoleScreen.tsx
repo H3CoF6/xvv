@@ -248,13 +248,23 @@ export function ConsoleScreen({
   // One player per screen. It is released on unmount so the audio device is
   // not held open once the user leaves the camera view.
   useEffect(() => {
-    const player = new PcmPlayer();
+    const player = new PcmPlayer({
+      onStall: () => {
+        if (isTauri) void api.recoverAudioOutput().catch(() => {});
+      },
+      onBlocked: () => {
+        toast.push("音频输出未启动", {
+          description: "请检查系统播放设备是否被占用，然后重新取消静音。",
+          tone: "error",
+        });
+      },
+    });
     playerRef.current = player;
     return () => {
       playerRef.current = null;
       player.close();
     };
-  }, []);
+  }, [toast]);
 
   async function toggleMuted() {
     const on = !soundOn.current;

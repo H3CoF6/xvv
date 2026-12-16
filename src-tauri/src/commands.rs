@@ -591,6 +591,13 @@ pub fn set_sound(state: State<'_, AppState>, on: bool) -> Result<bool, XvvError>
     send_control(&state, control::build_sound(0, on))
 }
 
+/// WebKit may report a running AudioContext even when its output clock is frozen.
+#[tauri::command]
+pub async fn recover_audio_output() {
+    #[cfg(target_os = "linux")]
+    let _ = tauri::async_runtime::spawn_blocking(crate::linux_audio::recover).await;
+}
+
 /// Start a talk (speaker) session and begin capturing the microphone.
 ///
 /// Talk uses its own connection to the camera and its own handshake, so it is

@@ -4,6 +4,8 @@ pub mod auth;
 pub mod commands;
 pub mod credentials;
 pub mod error;
+#[cfg(target_os = "linux")]
+mod linux_audio;
 pub mod mic;
 pub mod net;
 pub mod protocol;
@@ -41,6 +43,7 @@ pub fn run() {
             commands::set_light,
             commands::set_night_vision,
             commands::set_sound,
+            commands::recover_audio_output,
             commands::start_talk,
             commands::talk_status,
             commands::stop_talk,

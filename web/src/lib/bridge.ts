@@ -348,6 +348,7 @@ export const api = {
   deleteCredential: (devId: number) => call<void>("delete_credential", { devId }),
 
   setSound: (on: boolean) => call<boolean>("set_sound", { on }),
+  recoverAudioOutput: () => call<void>("recover_audio_output"),
 
   /**
    * `session` is chosen by the caller and echoed on every stream event, so a
